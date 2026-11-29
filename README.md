@@ -35,7 +35,7 @@ make setup-kronos   # adds torch (CPU) + Kronos dependencies
 cp .env.example .env && make check && make config-check
 ```
 
-Per al servidor, vegeu [`deploy/hetzner/README.md`](deploy/hetzner/README.md). L'arquitectura és a [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Per al servidor, vegeu [`deploy/hetzner/README.md`](deploy/hetzner/README.md). El resum del projecte (finalitat, decisions, descartats i full de ruta) és a [`docs/RESUM.md`](docs/RESUM.md), l'arquitectura a [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) i les eines externes a [`docs/TOOLS.md`](docs/TOOLS.md).
 
 ## Configuració
 
