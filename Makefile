@@ -1,4 +1,4 @@
-.PHONY: help setup setup-kronos lint format typecheck test check config-check backtest paper report
+.PHONY: help setup setup-kronos lint format typecheck test test-kronos check config-check fetch forecast-demo backtest paper report
 
 UV ?= uv
 RUN = $(UV) run
@@ -11,6 +11,9 @@ help:
 	@echo "test          pytest (offline tests only)"
 	@echo "check         lint + typecheck + test"
 	@echo "config-check  validate config/default.yaml"
+	@echo "fetch         refresh daily bars for enabled instruments"
+	@echo "forecast-demo Kronos + bootstrap forecast plots for gold_eur (ASOF=YYYY-MM-DD optional)"
+	@echo "test-kronos   tests that load the real Kronos model (needs network + torch)"
 	@echo "backtest | paper | report   (phases 2-3, not implemented yet)"
 
 setup:
@@ -35,10 +38,22 @@ typecheck:
 test:
 	$(RUN) pytest -m "not network and not kronos"
 
+test-kronos:
+	$(RUN) pytest -m "network or kronos"
+
 check: lint typecheck test
 
 config-check:
 	$(RUN) kt config-check
+
+fetch:
+	$(RUN) kt fetch
+
+INSTRUMENT ?= gold_eur
+ASOF ?=
+forecast-demo:
+	$(RUN) kt forecast --instrument $(INSTRUMENT) --model bootstrap $(if $(ASOF),--asof $(ASOF))
+	$(RUN) kt forecast --instrument $(INSTRUMENT) --model kronos $(if $(ASOF),--asof $(ASOF))
 
 backtest paper report:
 	@echo "'$@' arrives in a later phase." && exit 1

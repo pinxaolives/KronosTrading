@@ -46,6 +46,7 @@ class Instrument(_Strict):
     calendar: str
     broker_profile: str
     history_proxy: str | None = None
+    stooq_symbol: str | None = None  # Stooq ticker, if the instrument is covered there
     enabled: bool = True
 
 
@@ -80,6 +81,7 @@ class KronosConfig(_Strict):
     n_paths: int = Field(ge=1)
     device: str = "auto"
     seed: int = 42
+    batch_size: int = Field(default=50, ge=1)  # max sequences per predict_batch call
 
     @model_validator(mode="after")
     def _check_model_tokenizer_pair(self) -> KronosConfig:
