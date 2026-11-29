@@ -75,7 +75,7 @@ exclude = ["third_party/"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["yfinance.*", "exchange_calendars.*", "model.*", "torch.*"]
+module = ["yfinance.*", "exchange_calendars.*", "model.*", "torch.*", "pyarrow.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

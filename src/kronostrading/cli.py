@@ -153,5 +153,40 @@ def forecast(
     log.info("plot_saved", path=str(path))
 
 
+@app.command()
+def precompute(
+    model: Annotated[str, typer.Option(help="kronos | bootstrap")] = "kronos",
+    instruments: Annotated[str, typer.Option("--set", help="timing | rotation | all")] = "all",
+    start: Annotated[str | None, typer.Option(help="First decision date (default: config)")] = None,
+    end: Annotated[str | None, typer.Option(help="Last decision date (default: today)")] = None,
+    config: Annotated[Path | None, typer.Option(help="YAML config path")] = None,
+) -> None:
+    """Phase 1b: precompute point-in-time forecasts on the decision grid (resumable)."""
+    from kronostrading.backtest.runner import run_precompute
+
+    cfg = _load(config)
+    run_precompute(
+        cfg,
+        model,
+        instruments,
+        pd.Timestamp(start) if start else None,
+        pd.Timestamp(end) if end else None,
+    )
+
+
+@app.command()
+def viability(
+    out: Annotated[Path, typer.Option(help="Output directory")] = Path("reports/output/viability"),
+    config: Annotated[Path | None, typer.Option(help="YAML config path")] = None,
+) -> None:
+    """Phase 1b: evaluate stored forecasts against baselines and write the report."""
+    from kronostrading.backtest.runner import evaluate, write_outputs
+
+    cfg = _load(config)
+    res = evaluate(cfg)
+    path = write_outputs(res, out)
+    get_logger("viability").info("report_written", path=str(path), verdict=res.verdict.label)
+
+
 if __name__ == "__main__":
     app()

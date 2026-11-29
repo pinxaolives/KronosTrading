@@ -132,6 +132,32 @@ class AlertsConfig(_Strict):
     slack_enabled: bool = False
 
 
+class ViabilityConfig(_Strict):
+    """Phase 1b: pre-registered viability test of Kronos (see docs/PHASE1B.md)."""
+
+    timing: list[str]  # mode A: single-asset timing
+    rotation: list[str]  # mode B: cross-sectional ranking universe
+    start: date
+    end: date | None = None
+    decision_every: int = Field(default=5, ge=1)  # sessions between decision dates
+    horizons: list[int] = Field(default_factory=lambda: [5, 15])
+    primary_horizon: int = 15
+    top_k: int = Field(default=3, ge=1)
+    momentum_lookbacks: list[int] = Field(default_factory=lambda: [63, 252])
+    sma_period: int = Field(default=200, ge=2)
+    meanrev_lookback: int = Field(default=400, ge=2)
+    kronos_n_paths: int = Field(default=20, ge=2)
+    forecast_dir: Path = Path("var/forecasts")
+
+    @model_validator(mode="after")
+    def _check(self) -> ViabilityConfig:
+        if self.primary_horizon not in self.horizons:
+            raise ValueError("viability.primary_horizon must be one of viability.horizons")
+        if self.top_k >= len(self.rotation):
+            raise ValueError("viability.top_k must be smaller than the rotation universe")
+        return self
+
+
 class AppConfig(_Strict):
     account: AccountConfig
     risk: RiskConfig
@@ -143,6 +169,7 @@ class AppConfig(_Strict):
     signals: SignalConfig
     backtest: BacktestConfig
     alerts: AlertsConfig = AlertsConfig()
+    viability: ViabilityConfig | None = None
 
     @field_validator("instruments")
     @classmethod
@@ -167,7 +194,28 @@ class AppConfig(_Strict):
             raise ValueError("risk_per_trade above 5% of capital is refused")
         if self.kronos.lookback > self.kronos.max_context:
             raise ValueError("kronos.lookback must not exceed kronos.max_context")
+        if self.viability is not None:
+            unknown = sorted(set(self.viability.timing + self.viability.rotation) - ids)
+            if unknown:
+                raise ValueError(f"viability references unknown instruments: {unknown}")
         return self
+
+    def instrument(self, inst_id: str) -> Instrument:
+        for inst in self.instruments:
+            if inst.id == inst_id:
+                return inst
+        raise KeyError(inst_id)
+
+    def cost_bps(self, inst_id: str, notional: float) -> float:
+        """One-way cost in bps for a fill of `notional` EUR: spread + slippage + commission."""
+        prof = self.broker_profiles[self.instrument(inst_id).broker_profile]
+        fee = max(prof.commission_fixed, prof.commission_pct * notional, prof.commission_min)
+        fx = (
+            prof.fx_fee_pct * 1e4
+            if self.instrument(inst_id).currency != self.account.base_currency
+            else 0.0
+        )
+        return prof.spread_bps + prof.slippage_bps + fee / notional * 1e4 + fx
 
     @property
     def enabled_instruments(self) -> list[Instrument]:

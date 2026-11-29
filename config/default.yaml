@@ -51,6 +51,161 @@ instruments:
     broker_profile: myinvestor
     enabled: false
 
+  # iShares STOXX Europe 600 sector ETFs (DE, Xetra, EUR): mode B rotation universe (phase 1b).
+  # Data on Yahoo since 2008. Some trade thinly (check spreads before using them live).
+  - id: stx_banks
+    name: "iShares STOXX Europe 600 Banks UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV1.DE"
+    tv_symbol: "XETR:EXV1"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_oil_gas
+    name: "iShares STOXX Europe 600 Oil & Gas UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH1.DE"
+    tv_symbol: "XETR:EXH1"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_technology
+    name: "iShares STOXX Europe 600 Technology UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV3.DE"
+    tv_symbol: "XETR:EXV3"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_health_care
+    name: "iShares STOXX Europe 600 Health Care UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV4.DE"
+    tv_symbol: "XETR:EXV4"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_food_bev
+    name: "iShares STOXX Europe 600 Food & Beverage UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH3.DE"
+    tv_symbol: "XETR:EXH3"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_basic_resources
+    name: "iShares STOXX Europe 600 Basic Resources UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV6.DE"
+    tv_symbol: "XETR:EXV6"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_construction
+    name: "iShares STOXX Europe 600 Construction & Materials UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV8.DE"
+    tv_symbol: "XETR:EXV8"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_industrials
+    name: "iShares STOXX Europe 600 Industrial Goods & Services UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH4.DE"
+    tv_symbol: "XETR:EXH4"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_autos
+    name: "iShares STOXX Europe 600 Automobiles & Parts UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV5.DE"
+    tv_symbol: "XETR:EXV5"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_utilities
+    name: "iShares STOXX Europe 600 Utilities UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH9.DE"
+    tv_symbol: "XETR:EXH9"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_telecom
+    name: "iShares STOXX Europe 600 Telecommunications UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV2.DE"
+    tv_symbol: "XETR:EXV2"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_insurance
+    name: "iShares STOXX Europe 600 Insurance UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH5.DE"
+    tv_symbol: "XETR:EXH5"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_personal_household
+    name: "iShares STOXX Europe 600 Personal & Household Goods UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH7.DE"
+    tv_symbol: "XETR:EXH7"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_travel_leisure
+    name: "iShares STOXX Europe 600 Travel & Leisure UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV9.DE"
+    tv_symbol: "XETR:EXV9"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_media
+    name: "iShares STOXX Europe 600 Media UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH6.DE"
+    tv_symbol: "XETR:EXH6"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_chemicals
+    name: "iShares STOXX Europe 600 Chemicals UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXV7.DE"
+    tv_symbol: "XETR:EXV7"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_financial_services
+    name: "iShares STOXX Europe 600 Financial Services UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH2.DE"
+    tv_symbol: "XETR:EXH2"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_retail
+    name: "iShares STOXX Europe 600 Retail UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXH8.DE"
+    tv_symbol: "XETR:EXH8"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+  - id: stx_real_estate
+    name: "iShares STOXX Europe 600 Real Estate UCITS (DE)"
+    asset_class: etf
+    data_symbol: "EXI5.DE"
+    tv_symbol: "XETR:EXI5"
+    currency: EUR
+    calendar: XETR
+    broker_profile: myinvestor
+
 benchmark: sp500_eur          # instrument id used as the buy & hold reference index
 
 # Broker cost profiles. Values are PLACEHOLDERS until verified (verified: false triggers a warning).
@@ -116,3 +271,18 @@ backtest:
 alerts:
   telegram_enabled: false
   slack_enabled: false
+
+viability:
+  # Phase 1b, pre-registered in docs/PHASE1B.md. Do NOT tune these after seeing results.
+  timing: [gold_eur, sp500_eur, msci_world_eur]      # mode A: single-asset timing
+  rotation: [stx_banks, stx_oil_gas, stx_technology, stx_health_care, stx_food_bev, stx_basic_resources, stx_construction, stx_industrials, stx_autos, stx_utilities, stx_telecom, stx_insurance, stx_personal_household, stx_travel_leisure, stx_media, stx_chemicals, stx_financial_services, stx_retail, stx_real_estate]
+  start: "2018-01-01"
+  decision_every: 5           # sessions between decisions (weekly)
+  horizons: [5, 15]
+  primary_horizon: 15         # decision rule uses this horizon; h=5 is reported only
+  top_k: 3
+  momentum_lookbacks: [63, 252]
+  sma_period: 200
+  meanrev_lookback: 400       # same window Kronos normalises over (kronos.lookback)
+  kronos_n_paths: 20          # paths per forecast in the precompute (CPU budget)
+  forecast_dir: var/forecasts
