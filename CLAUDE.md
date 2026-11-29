@@ -16,18 +16,15 @@ KronosTrading és un sistema d'avisos de swing trading (espelmes diàries, ETF/E
 
 ## Servidor
 
-- Hetzner, Ubuntu 24.04, usuari `kronos`. Des de l'ordinador de l'usuari s'hi accedeix amb `ssh kronos`.
+- Hetzner (Helsinki), **Ubuntu 26.04, 2 vCPU, 3,7 GB RAM + 4 GB swap** (més petit que els 4 vCPU / 8 GB previstos). Usuari `kronos` (sudo); entrada com a root i amb contrasenya desactivades, ufw (només 22) i fail2ban actius. Des de l'ordinador de l'usuari s'hi accedeix amb `ssh kronos`.
+- A Windows cal fer servir l'OpenSSH de Windows (`C:\Windows\System32\OpenSSH\ssh.exe`, també `scp.exe`): l'`ssh` de Git Bash no veu la clau de l'agent.
 - Repositori al servidor: `~/KronosTrading`. Branca de desenvolupament: `claude/serene-brown-ffl49r`.
 - Les execucions amb dades reals i el model Kronos es fan **al servidor** (té accés a Hugging Face i Yahoo).
 - Executar ordres remotes així: `ssh kronos 'cd ~/KronosTrading && <ordre>'`.
 
 ## Estat actual i següent pas
 
-Fase 1 (dades, wrapper de Kronos, baselines, tests anti look-ahead i recursiu) **escrita i provada sense xarxa**. Falta validar-la al servidor:
+Fase 1 **validada al servidor el 2026-11-29**: `make check` (39 tests), `make fetch` (Yahoo no bloqueja la IP; 4GLD, SXR8, EUNL des del 2010), `make test-kronos` (3/3) i `make forecast-demo` (amb i sense `ASOF`). Gràfics a `reports/output/`.
 
-1. `git pull && git submodule update --init --recursive` (o seguir `deploy/hetzner/README.md` si no està clonat).
-2. `make setup-kronos`, després `make check`.
-3. `make fetch`: comprovar si Yahoo bloqueja la IP del servidor.
-4. `make test-kronos`: model real i Yahoo.
-5. `make forecast-demo ASOF=2026-10-15` i `make forecast-demo`. Gràfics a `reports/output/`.
-6. Ensenyar resultats a l'usuari i esperar el vistiplau abans de la fase 1b.
+- Cost de Kronos-small en CPU: **~2,5 min per previsió** (50 camins, horitzó 15, lookback 400). Un backtest de la fase 1b amb milers de dates no és viable en aquest servidor: cal GPU llogada, menys camins o dates de decisió setmanals.
+- **Pendent:** vistiplau de l'usuari abans de començar la fase 1b.

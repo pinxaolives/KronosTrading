@@ -81,3 +81,12 @@ def test_secrets_are_masked(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.telegram_bot_token is not None
     assert "very-secret" not in repr(s)
     assert s.telegram_bot_token.get_secret_value() == "123:very-secret"
+
+
+def test_empty_secrets_count_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The .env template ships blank values; they must not be reported as configured.
+    monkeypatch.setenv("KT_FRED_API_KEY", "")
+    monkeypatch.setenv("KT_TELEGRAM_BOT_TOKEN", "")
+    s = Secrets(_env_file=None)  # type: ignore[call-arg]
+    assert s.fred_api_key is None
+    assert s.telegram_bot_token is None

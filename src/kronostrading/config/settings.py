@@ -194,7 +194,10 @@ class AppConfig(_Strict):
 class Secrets(BaseSettings):
     """Secrets and runtime paths from environment variables (KT_*) or .env. Never from YAML."""
 
-    model_config = SettingsConfigDict(env_prefix="KT_", env_file=".env", extra="ignore")
+    # env_ignore_empty: blank template lines (KT_FRED_API_KEY=) must count as "not set".
+    model_config = SettingsConfigDict(
+        env_prefix="KT_", env_file=".env", extra="ignore", env_ignore_empty=True
+    )
 
     config_path: Path = Path("config/default.yaml")
     telegram_bot_token: SecretStr | None = None
