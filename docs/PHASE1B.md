@@ -95,4 +95,40 @@ Conseqüència: si Kronos falla al `pre`, no té valor. Si guanya al `pre`, tamb
 
 ## 9. Registre de canvis al protocol
 
-_(cap)_
+- **2026-12-01: precàlcul del `pre` aturat** (unes 2.900 de 8.700 previsions fetes). Motiu: amb el `holdout` complet, les tres estimacions del `holdout` són negatives. La regla de la secció 6 exigeix `holdout` > 0 perquè un test passi, així que cap resultat del `pre` podia canviar el veredicte. Decisió de l'usuari. El protocol no s'ha modificat; només s'ha deixat de calcular una part que ja no podia influir en la decisió.
+
+## 10. Resultat (2026-12-01)
+
+**Veredicte: NOT_VIABLE.** Informe intermedi a `reports/output/viability_holdout/` (fora del repositori).
+
+Holdout (2025-09-05 → 2026-11-25, h = 15, unes 60 dates):
+
+| Test | Kronos | Referència |
+|---|---|---|
+| `direction_timing` (encert, mode A) | 39,7 % | sempre puja: 60,9 % |
+| `crps_vs_bootstrap` (CRPS, més baix és millor) | 0,067 | bootstrap: 0,026; previsió plana: 0,035 |
+| `rank_ic_rotation` (RankIC, mode B) | −0,066 | bootstrap: +0,105 |
+| Cobertura de la banda del 80 % | 23 % | bootstrap: 73 % |
+| Sharpe net, cartera A | 0,26 | sempre comprat: 0,92; momentum63: 1,12 |
+| Sharpe net, cartera B | −0,47 | pes igual: 0,99; momentum252: 0,88 |
+
+Causa:
+
+- Les previsions de Kronos-small estan dominades per una **reversió forta cap a la mitjana de la finestra d'entrada**. La correlació de rang amb la regla `meanrev400` és de 0,86.
+- Amb l'últim preu a més de 2 desviacions per sobre de la mitjana, preveu de mitjana −6 % el primer dia i −15 % a 15 dies.
+- Com que el 2025-26 ha estat alcista, Kronos ha estat pessimista gairebé sempre.
+
+Comprovacions fetes per descartar un error nostre:
+
+- El tokenitzador reconstrueix l'últim tancament amb un error d'un 0,3 %.
+- El salt es manté igual en totes les variants d'entrada provades: sense volum, amb preus en logaritme, amb finestres de 128, 256 i 512, amb temperatura 0,6 i amb una altra llavor.
+- Per tant, és un comportament del model, no de com l'alimentem.
+
+Evidència externa (recerca del 2026-12-01). No s'ha trobat cap registre real ni prova independent fora de mostra que demostri guanys amb Kronos després de costos. Altres persones han trobat el mateix biaix de reversió a la mitjana:
+
+- [issue #422](https://github.com/shiyu-coder/Kronos/issues/422): sobre camins aleatoris amb tendència alcista, preveu caigudes.
+- Upadhyay, [arXiv 2611.12141](https://arxiv.org/pdf/2611.12141): troba una correlació de 0,857 amb la regla "mitjana de 400 barres menys preu actual", gairebé igual que el nostre 0,86.
+- [issue #375](https://github.com/shiyu-coder/Kronos/issues/375): repeteix el rànquing del paper amb accions dels EUA posteriors al tall d'entrenament, i el senyal no és significatiu.
+- No hi ha cap versió comercial: Kronos-large no s'ha publicat.
+
+Conseqüència: Kronos queda fora del sistema. La fase 2 es replanteja com un sistema de regles de tendència (vegeu [`PHASE2.md`](PHASE2.md)).

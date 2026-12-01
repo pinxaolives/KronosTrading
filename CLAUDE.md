@@ -2,7 +2,7 @@
 
 ## Context
 
-KronosTrading és un sistema d'avisos de swing trading (espelmes diàries, ETF/ETC i accions lentes) que fa servir Kronos per a previsions. **No executa ordres.** Llegeix primer [`docs/RESUM.md`](docs/RESUM.md); els detalls són a [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) i [`docs/TOOLS.md`](docs/TOOLS.md).
+KronosTrading és un sistema d'avisos de trading (espelmes diàries, ETF/ETC) basat en regles mesurades amb rigor. Va néixer al voltant de Kronos, però la fase 1b el va descartar; el nom del repositori es manté. **No executa ordres.** Llegeix primer [`docs/RESUM.md`](docs/RESUM.md); els detalls són a [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) i [`docs/TOOLS.md`](docs/TOOLS.md).
 
 ## Regles de l'usuari
 
@@ -11,6 +11,7 @@ KronosTrading és un sistema d'avisos de swing trading (espelmes diàries, ETF/E
 - **Mai** executar ordres reals de compra o venda. **Mai** posar claus d'API al codi (van a `.env`).
 - Res de look-ahead: tota previsió passa per `kronostrading.timeguard.forecast_at`.
 - Si alguna cosa de Kronos no és clara o no funciona, dir-ho en lloc de suposar-la.
+- **El repositori és públic.** Res de la cartera personal (fons, imports, política, informes) no va a git: viu a `private/` i als fitxers `*.local.yaml`, exclosos per `.gitignore`. Abans de cada commit, comprovar que no s'hi cola cap dada personal.
 - **Al final de cada fase: aturar-se, ensenyar resultats i esperar el vistiplau.**
 - Resultats honestos: si no se supera el baseline després de costos, dir-ho clarament.
 
@@ -28,11 +29,15 @@ Fase 1 **validada al servidor el 2026-11-29**: `make check` (39 tests), `make fe
 
 - Cost de Kronos-small en CPU: ~2,4 s per camí (lookback 400): ~48 s per previsió de 20 camins.
 
-**Fase 1b en curs** (vistiplau de l'usuari el 2026-11-30). Protocol preregistrat a [`docs/PHASE1B.md`](docs/PHASE1B.md): **no canviar-lo** sense anotar-ho a la seva secció 9.
+**Fase 1b tancada el 2026-12-01: NOT_VIABLE.** Kronos perd contra tots els baselines al holdout, per una reversió forta a la mitjana de la finestra. Detalls a la secció 10 de [`docs/PHASE1B.md`](docs/PHASE1B.md). Kronos queda fora del sistema.
 
-- Codi: `src/kronostrading/backtest/` (magatzem de previsions, precàlcul, estadística, avaluació) i `reports/viability_report.py`. Ordres: `make precompute`, `make viability`.
-- Precàlcul al servidor dins `tmux` (sessió `phase1b`), script `~/KronosTrading/var/run_1b.sh`, log `var/logs/phase1b.log`. Es pot reprendre: si s'atura, tornar a executar l'script.
-- Ordre: bootstrap (fet) → Kronos al holdout (~18 h) → informe intermedi a `reports/output/viability_holdout/` → Kronos al període `pre` (~5 dies) → informe final a `reports/output/viability/`.
-- **No sincronitzar codi al servidor mentre corre el precàlcul** (el `git reset` canviaria el codi sota el procés).
-- Troballa: la previsió de Kronos depèn molt del lookback (normalitza per nivells de preu de la finestra). Lookback fixat a 400 abans de veure resultats.
-- En acabar: ensenyar l'informe i el veredicte (VIABLE / FILTER_ONLY / NOT_VIABLE) i esperar el vistiplau abans de la fase 2.
+- El codi de la fase 1b (`src/kronostrading/backtest/`, `reports/viability_report.py`) es reaprofita: estadística, estratègies, costos i informes.
+- Previsions desades al servidor a `var/forecasts/` (holdout complet, `pre` parcial). No cal tornar-les a calcular.
+- El servidor ja no té cap procés llarg en marxa i el seu arbre coincideix amb el commit publicat.
+
+**Fase 2 replantejada:** validació quantitativa de la política d'inversió de l'usuari amb dades reals. Mètode públic a [`docs/PHASE2.md`](docs/PHASE2.md); el protocol concret és a `private/PHASE2_IPS.md` (fora de git). **Pendent del vistiplau de l'usuari abans de calcular cap resultat.**
+
+- Validació feta el 2026-12-01: informe privat a `private/reports/ips_validation/` (`RESUM.md`, `REPORT.md`), generat amb `private/run_validation.py` sobre la llibreria pública `src/kronostrading/policy/`. Propostes posades com a suggeriments al document de l'IPS (no acceptades encara).
+- **Tauler local** (`make dashboard`, http://localhost:8501): `src/kronostrading/dashboard/` (lògica a `portfolio.py`, amb tests; interfície Streamlit a `app.py`). Llegeix `private/portfolio/config.local.yaml` (regles de l'IPS, fons, supòsits d'estrès) i `private/portfolio/snapshots/*.json` (una per revisió, format de la skill `revisio-cartera`). Pantalles: Avui, Risc, Laboratori, Senyals. Per afegir una revisió: desar-ne el snapshot a `private/portfolio/snapshots/AAAA-MM-DD.json`. La lògica reprodueix exactament `cartera.py` (comprovat amb el snapshot del 26/11/2026).
+- Entorn local: `uv` (`%APPDATA%\Python\Python313\Scripts\uv.exe`), Python 3.12 a `.venv`. `ruff`, `mypy` i `pytest` funcionen en local; ja no cal l'script de sincronització.
+- Fonts verificades el 2026-12-01: índexs MSCI en EUR (API pública, mensual, des del 2000-12), fons per ISIN a Yahoo (sovint des del 2018) i FRED. **FRED només respon des del servidor**, no des d'aquest PC.

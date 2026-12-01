@@ -1,6 +1,8 @@
 # KronosTrading: resum del projecte
 
 > Document viu. Recull la finalitat, les decisions preses, el que s'ha descartat i el full de ruta.
+>
+> **Actualització 2026-12-01:** la fase 1b ha descartat Kronos (veredicte NOT_VIABLE, vegeu [`PHASE1B.md`](PHASE1B.md), secció 10). Les seccions 1 i 2 encara descriuen el disseny original amb Kronos; el nou disseny és a [`PHASE2.md`](PHASE2.md).
 > Detalls tècnics: [`ARCHITECTURE.md`](ARCHITECTURE.md). Eines externes: [`TOOLS.md`](TOOLS.md).
 
 ## 1. Finalitat
@@ -109,9 +111,9 @@ Detall a [`TOOLS.md`](TOOLS.md).
 | Fase | Contingut | Estat |
 |---|---|---|
 | **0** | Esquelet, configuració validada, guia i scripts per al servidor Hetzner, documentació | ✅ Fet |
-| **1** | Dades (Yahoo/Stooq, cache, calendari de mercat), Kronos amb diverses previsions per actiu, models de referència, tests anti look-ahead i recursiu, gràfic de la previsió sobre espelmes reals | ⏳ Següent |
-| **1b** | **Prova de viabilitat:** modes A i B contra naive, momentum i buy & hold, i calibració. **Si Kronos no aporta valor, el sistema passa a ser tècnic i de momentum.** | Punt de decisió |
-| **2** | Setup tècnic, règim macro, esdeveniments, backtest walk-forward amb costos, informe, indicador Pine | — |
+| **1** | Dades (Yahoo/Stooq, cache, calendari de mercat), Kronos amb diverses previsions per actiu, models de referència, tests anti look-ahead i recursiu, gràfic de la previsió sobre espelmes reals | ✅ Fet (2026-11-29) |
+| **1b** | **Prova de viabilitat:** modes A i B contra naive, momentum i buy & hold, i calibració. **Si Kronos no aporta valor, el sistema passa a ser tècnic i de momentum.** | ❌ NOT_VIABLE (2026-12-01) |
+| **2** | **Replantejada:** sistema de regles de tendència amb mida per volatilitat, validat amb història llarga i proves de robustesa ([`PHASE2.md`](PHASE2.md)) | Esborrany de protocol |
 | **3** | Mida de posició i límits, cartera ombra, diari de posicions, avisos per Telegram, execució diària al servidor | — |
 | **4** | Opcional: fine-tuning de Kronos amb dades pròpies | — |
 
