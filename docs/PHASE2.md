@@ -63,12 +63,16 @@ Limitacions conegudes:
 
 ## 6. Tauler local
 
-`make dashboard` obre un tauler Streamlit a http://localhost:8501, només en local. Té quatre pantalles:
+`make dashboard` obre un tauler Streamlit a http://localhost:8501, només en local. Té vuit pantalles:
 
 - **Avui:** valor estimat amb preus diaris, pesos contra les bandes, regles i composició.
+- **Evolució:** rendiment entre revisions (sense aportacions) contra la cartera de referència, i què ha sumat i restat.
 - **Risc:** proves d'estrès amb supòsits fixos, la cartera d'avui a cada crisi des del 2001, i la frontera de risc.
 - **Laboratori:** estratègies configurables comparades amb la cartera d'avui i la política.
+- **Fons:** costos, fitxa de cada fons contra el seu índex i alternatives.
 - **Senyals:** protocols macro amb els valors actuals i què en diu la validació.
+- **Previsions i diari:** previsions amb probabilitat, puntuació de Brier i diari de decisions.
+- **Experts:** opinions d'experts de YouTube, el seu historial contra la taxa base i el seu escenari aplicat a la cartera ([`EXPERTS.md`](EXPERTS.md)).
 
 El codi és genèric (`src/kronostrading/dashboard/`). La configuració i les revisions personals es llegeixen de `private/portfolio/`.
 

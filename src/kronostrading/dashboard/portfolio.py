@@ -70,6 +70,22 @@ class PositionScenario(BaseModel):
     gold_liq: float
 
 
+class AlternativeCfg(BaseModel):
+    label: str
+    isin: str | None = None
+    yahoo: str | None = None
+    ter: float | None = None
+    note: str = ""
+
+
+class ReferenceLeg(BaseModel):
+    """One leg of the policy benchmark: a daily series (Yahoo symbol, or 'gold_eur')."""
+
+    label: str
+    weight: float
+    series: str
+
+
 class SignalsCfg(BaseModel):
     recession: dict[str, float] = Field(default_factory=dict)
     improvement: dict[str, float] = Field(default_factory=dict)
@@ -88,6 +104,8 @@ class DashboardConfig(BaseModel):
     stress_by_position: dict[str, PositionScenario] = Field(default_factory=dict)
     episodes: dict[str, tuple[str, str]] = Field(default_factory=dict)
     signals: SignalsCfg = Field(default_factory=SignalsCfg)
+    alternatives: dict[str, list[AlternativeCfg]] = Field(default_factory=dict)
+    reference: list[ReferenceLeg] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _check(self) -> DashboardConfig:

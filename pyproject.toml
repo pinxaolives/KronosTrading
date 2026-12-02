@@ -41,6 +41,9 @@ dev = [
     "pandas-stubs>=2.2",
     "types-PyYAML>=6.0",
 ]
+experts = [
+    "youtube-transcript-api>=1.0",
+]
 
 [project.scripts]
 kt = "kronostrading.cli:app"
@@ -89,7 +92,7 @@ module = ["kronostrading.dashboard.app"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-module = ["yfinance.*", "exchange_calendars.*", "model.*", "torch.*", "pyarrow.*", "plotly.*", "streamlit.*"]
+module = ["yfinance.*", "exchange_calendars.*", "model.*", "torch.*", "pyarrow.*", "plotly.*", "streamlit.*", "defusedxml.*", "youtube_transcript_api.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

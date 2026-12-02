@@ -6,8 +6,10 @@ Reads the personal configuration and snapshots from private/portfolio/ (outside 
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,12 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from kronostrading.dashboard import journal as jn
 from kronostrading.dashboard import portfolio as pf
+from kronostrading.experts import claims as ec
+from kronostrading.experts import extract, pipeline
+from kronostrading.experts import impact as eim
+from kronostrading.experts.youtube import Video, YouTubeError
 from kronostrading.policy import metrics as mt
 from kronostrading.policy.library import DESCRIPTIONS, MarketData, standard_returns
 from kronostrading.policy.series import fred_path, fred_series, yahoo_close
@@ -28,6 +35,7 @@ PRIVATE = Path(os.environ.get("KT_PRIVATE_DIR", ROOT / "private"))
 CFG_PATH = PRIVATE / "portfolio" / "config.local.yaml"
 SNAP_DIR = PRIVATE / "portfolio" / "snapshots"
 STRAT_PATH = PRIVATE / "portfolio" / "strategies.json"
+JOURNAL_PATH = PRIVATE / "portfolio" / "journal.local.yaml"
 CACHE = ROOT / "var" / "cache"
 PRICE_MAX_AGE_H = 12.0
 
@@ -191,7 +199,18 @@ if "nonce" not in st.session_state:
 with st.sidebar:
     st.title("📈 Cartera")
     page = st.radio(
-        "Pantalla", ["Avui", "Risc", "Laboratori", "Senyals"], label_visibility="collapsed"
+        "Pantalla",
+        [
+            "Avui",
+            "Evolució",
+            "Risc",
+            "Laboratori",
+            "Fons",
+            "Senyals",
+            "Previsions i diari",
+            "Experts",
+        ],
+        label_visibility="collapsed",
     )
     st.divider()
     snap_labels = [f"{s.date:%d/%m/%Y}" for s in snaps]
@@ -322,7 +341,7 @@ def page_today() -> None:
             title="% de la cartera invertida", range=[0, max(70, float(bw["weight"].max()) * 110)]
         )
         fig.update_layout(showlegend=False)
-        st.plotly_chart(fig_style(fig, 260), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 260), width="stretch")
         st.caption("Requadre taronja: banda de l'IPS · línia vermella: pes objectiu.")
         room = pf.band_room(h, cfg, "RV")
         cc = st.columns(2)
@@ -359,7 +378,7 @@ def page_today() -> None:
             color_discrete_map=BLOCK_COLORS,
         )
         fig.update_traces(hovertemplate="%{label}: %{value:,.0f} €<extra></extra>")
-        st.plotly_chart(fig_style(fig, 420), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 420), width="stretch")
     with b:
         tab = m2m.join(h[["block", "weight"]], how="left")
         ter = {pid: p.ter for pid, p in cfg.positions.items()}
@@ -376,7 +395,7 @@ def page_today() -> None:
                     "Cost": pct(ter.get(str(pid)) or float("nan"), 2) if ter.get(str(pid)) else "—",
                 }
             )
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True, height=420)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=420)
     known = [
         (float(h.loc[k, "invested"]), cfg.positions[k].ter)
         for k in h.index
@@ -410,7 +429,7 @@ def page_today() -> None:
         )
     )
     fig.update_yaxes(title="€")
-    st.plotly_chart(fig_style(fig, 300), use_container_width=True)
+    st.plotly_chart(fig_style(fig, 300), width="stretch")
 
 
 # ============================================================================= RISC
@@ -454,7 +473,7 @@ def page_risk() -> None:
     )
     fig.update_layout(barmode="group")
     fig.update_yaxes(title="% de la cartera invertida")
-    st.plotly_chart(fig_style(fig, 360), use_container_width=True)
+    st.plotly_chart(fig_style(fig, 360), width="stretch")
 
     st.subheader("La cartera d'avui a cada crisi des del 2001")
     eq_today, epi_today = pf.historical_stress(h, cfg, market.returns)
@@ -479,7 +498,7 @@ def page_risk() -> None:
             )
         fig.add_hline(y=cfg.loss_limit * 100, line_dash="dash", line_color="red")
         fig.update_yaxes(title="caiguda des del màxim (%)")
-        st.plotly_chart(fig_style(fig, 380), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 380), width="stretch")
     with c2:
         tab = pd.DataFrame(
             {
@@ -491,7 +510,7 @@ def page_risk() -> None:
             },
             index=epi_today.index,
         )
-        st.dataframe(tab, use_container_width=True, height=300)
+        st.dataframe(tab, width="stretch", height=300)
         st.caption(
             "Simulació mensual amb índexs (vegeu els substituts a la validació). "
             "Els fons value s'aproximen amb el MSCI World Value, que en reprodueix malament el comportament."
@@ -519,7 +538,7 @@ def page_risk() -> None:
         title="% de renda variable (or al 10 %, la resta renda fixa, composició d'avui)"
     )
     fig.update_yaxes(title="caiguda màxima (%)")
-    st.plotly_chart(fig_style(fig, 360), use_container_width=True)
+    st.plotly_chart(fig_style(fig, 360), width="stretch")
     ok = fr[fr >= cfg.loss_limit]
     if len(ok):
         st.info(
@@ -667,13 +686,13 @@ def page_lab() -> None:
             "Dins del −15 %": "✅" if s["max_dd"] >= cfg.loss_limit else "⚠️",
         }
     st.subheader(f"Resultats ({start:%m/%Y} → {max(e.index[-1] for e in runs.values()):%m/%Y})")
-    st.dataframe(pd.DataFrame(rows).T, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows).T, width="stretch")
     if start > pd.Timestamp(f"{ctl['start']}-01-31"):
         st.caption(f"Comença el {start:%m/%Y} perquè alguna sèrie triada no té dades abans.")
     if ctl["core"] in ("Equiponderat", "Mínima volatilitat"):
         st.caption(
             "⚠️ Aquests índexs es van llançar cap al 2008: la història anterior és una reconstrucció de MSCI. "
-            "A més, no hi ha fons traspassables que els repliquin a MyInvestor."
+            "A més, no hi ha fons traspassables que els repliquin al bròquer actual."
         )
     if ctl["trend"]:
         st.caption(
@@ -690,7 +709,7 @@ def page_lab() -> None:
             )
         fig.update_yaxes(type="log", title="valor (100 = inici)")
         fig.update_layout(title="Evolució")
-        st.plotly_chart(fig_style(fig, 400), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 400), width="stretch")
     with c2:
         fig = go.Figure()
         for i, (k, e) in enumerate(runs.items()):
@@ -702,7 +721,7 @@ def page_lab() -> None:
         fig.add_hline(y=cfg.loss_limit * 100, line_dash="dash", line_color="red")
         fig.update_yaxes(title="caiguda (%)")
         fig.update_layout(title="Caigudes des del màxim")
-        st.plotly_chart(fig_style(fig, 400), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 400), width="stretch")
 
     c3, c4 = st.columns(2)
     with c3:
@@ -713,7 +732,7 @@ def page_lab() -> None:
             fig.add_trace(go.Bar(x=df.index, y=df[k], name=k, marker_color=LINE_COLORS[i % 7]))
         fig.update_layout(barmode="group", title="Caiguda a cada crisi")
         fig.update_yaxes(title="%")
-        st.plotly_chart(fig_style(fig, 380), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 380), width="stretch")
     with c4:
         yr = pd.DataFrame({k: mt.calendar_year_returns(e) for k, e in runs.items()}) * 100
         fig = go.Figure()
@@ -721,7 +740,7 @@ def page_lab() -> None:
             fig.add_trace(go.Bar(x=yr.index, y=yr[k], name=k, marker_color=LINE_COLORS[i % 7]))
         fig.update_layout(barmode="group", title="Rendiment per any")
         fig.update_yaxes(title="%")
-        st.plotly_chart(fig_style(fig, 380), use_container_width=True)
+        st.plotly_chart(fig_style(fig, 380), width="stretch")
 
     with st.expander("Composició de la teva estratègia"):
         st.dataframe(
@@ -732,7 +751,7 @@ def page_lab() -> None:
                     }
                 }
             ),
-            use_container_width=True,
+            width="stretch",
         )
 
 
@@ -822,14 +841,14 @@ def page_signals() -> None:
                 "peticions",
                 "1990",
             ),
-            use_container_width=True,
+            width="stretch",
         )
     if len(ig):
         g2.plotly_chart(
             threshold_chart(
                 ig, rc.get("ig_threshold", 1.0), "Diferencial IG (només 3 anys a FRED)", True, "%"
             ),
-            use_container_width=True,
+            width="stretch",
         )
     st.warning(
         "**Validació (H8):** amb aquests llindars de nivell, dos dels tres senyals haurien estat encesos gairebé sempre "
@@ -868,7 +887,7 @@ def page_signals() -> None:
             )
             c[i].plotly_chart(
                 threshold_chart(s.resample("W").last(), thr, lab, False, ""),
-                use_container_width=True,
+                width="stretch",
             )
     st.info(
         f"Condicions complertes: **{met} de 3**. **Validació (H9):** no han mostrat valor predictiu; l'efecte es concentra "
@@ -910,7 +929,7 @@ def page_signals() -> None:
         fig = go.Figure(go.Scatter(x=g.index, y=g.values, name="Or EUR", line={"color": "#d4a017"}))
         fig.update_layout(title="Or en EUR per unça")
         a, b = st.columns(2)
-        a.plotly_chart(fig_style(fig, 300), use_container_width=True)
+        a.plotly_chart(fig_style(fig, 300), width="stretch")
         fig = go.Figure(
             go.Scatter(
                 x=dd.index,
@@ -921,7 +940,7 @@ def page_signals() -> None:
             )
         )
         fig.update_layout(title="Caiguda des del màxim (%)")
-        b.plotly_chart(fig_style(fig, 300), use_container_width=True)
+        b.plotly_chart(fig_style(fig, 300), width="stretch")
         st.info(
             "**Validació (H17):** després de les caigudes de l'or, els rendiments dels 3, 6 i 12 mesos següents han estat "
             "**més baixos**, no més alts (no significatiu). Que hagi caigut no és, per si sol, un senyal de compra."
@@ -934,7 +953,7 @@ def page_signals() -> None:
             threshold_chart(
                 ecb.resample("W").last(), 0.0, "Tipus de dipòsit del BCE (%)", False, "%"
             ),
-            use_container_width=True,
+            width="stretch",
         )
     if fred_date is not None:
         st.caption(
@@ -943,4 +962,1086 @@ def page_signals() -> None:
         )
 
 
-{"Avui": page_today, "Risc": page_risk, "Laboratori": page_lab, "Senyals": page_signals}[page]()
+# ============================================================================= EVOLUCIÓ
+def ref_series() -> dict[str, pd.Series]:
+    out = {}
+    for leg in cfg.reference:
+        out[leg.label] = (
+            market.gold_eur_daily if leg.series == "gold_eur" else daily(leg.series, nonce)
+        )
+    return out
+
+
+def page_evolution() -> None:
+    st.header("Evolució")
+    st.caption(
+        "Rendiment entre revisions, net d'aportacions, comparat amb la cartera de referència de l'IPS "
+        "(índexs als pesos objectiu). L'IPS avalua la política en períodes de 5 anys: uns pocs mesos són soroll."
+    )
+    if len(snaps) < 2:
+        st.info("Calen com a mínim dues revisions.")
+        return
+    periods = jn.period_table(snaps, cfg)
+    refs = ref_series()
+    weights = {leg.label: leg.weight for leg in cfg.reference}
+    if refs and all(len(s) for s in refs.values()):
+        periods["ref"] = [
+            jn.reference_return(refs, weights, r.start, r.end) for r in periods.itertuples()
+        ]
+    else:
+        periods["ref"] = float("nan")
+    # Period from the last review to today, with the estimate.
+    last = snaps[-1]
+    v_last = jn.snapshot_total(last, cfg)
+    today_total = float(m2m["estimate"].sum())
+    today = pd.Timestamp(m2m["price_date"].max())
+    live = None
+    if today > last.date:
+        live = {
+            "start": last.date,
+            "end": today,
+            "value_start": v_last,
+            "value_end": today_total,
+            "flows": 0.0,
+            "result": today_total - v_last,
+            "ret": today_total / v_last - 1,
+            "ref": jn.reference_return(refs, weights, last.date, today) if refs else float("nan"),
+        }
+    allp = pd.concat([periods, pd.DataFrame([live])], ignore_index=True) if live else periods
+    cum = (1 + allp["ret"]).cumprod() - 1
+    cum_ref = (1 + allp["ref"]).cumprod() - 1
+    dates = [allp["start"].iloc[0], *allp["end"].tolist()]
+    c = st.columns(3)
+    c[0].metric(f"Cartera des del {dates[0]:%d/%m/%Y}", pct(float(cum.iloc[-1]), 2, True))
+    c[1].metric("Referència de l'IPS", pct(float(cum_ref.iloc[-1]), 2, True))
+    c[2].metric(
+        "Diferència",
+        pct(float(cum.iloc[-1] - cum_ref.iloc[-1]), 2, True),
+        delta_arrow="off",
+        delta_color="off",
+        delta=f"{len(allp)} períodes" + (" (l'últim és estimat)" if live else ""),
+    )
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(x=dates, y=[0, *(cum * 100).tolist()], mode="lines+markers", name="Cartera")
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
+            y=[0, *(cum_ref * 100).tolist()],
+            mode="lines+markers",
+            name="Referència IPS",
+            line={"dash": "dash"},
+        )
+    )
+    fig.update_yaxes(title="rendiment acumulat (%)")
+    st.plotly_chart(fig_style(fig, 340), width="stretch")
+
+    tab = pd.DataFrame(
+        {
+            "Des de": [f"{d:%d/%m/%Y}" for d in allp["start"]],
+            "Fins a": [
+                f"{d:%d/%m/%Y}" + (" (est.)" if live and i == len(allp) - 1 else "")
+                for i, d in enumerate(allp["end"])
+            ],
+            "Valor inicial": [eur(v) for v in allp["value_start"]],
+            "Valor final": [eur(v) for v in allp["value_end"]],
+            "Aportacions": [eur(v) for v in allp["flows"]],
+            "Resultat": [eur(v) for v in allp["result"]],
+            "Cartera": [pct(v, 2, True) for v in allp["ret"]],
+            "Referència": [pct(v, 2, True) for v in allp["ref"]],
+            "Diferència": [
+                pct(a - b, 2, True) for a, b in zip(allp["ret"], allp["ref"], strict=True)
+            ],
+        }
+    )
+    st.dataframe(tab, hide_index=True, width="stretch")
+    st.caption(
+        "Referència: "
+        + " · ".join(f"{leg.weight * 100:.0f} % {leg.label}" for leg in cfg.reference)
+        + ". Sense rebalanceig dins de cada període."
+    )
+
+    st.subheader("Què ha sumat i què ha restat")
+    opts = [f"{a.date:%d/%m/%Y} → {b.date:%d/%m/%Y}" for a, b in pairwise(snaps)]
+    pick = st.selectbox("Període", opts, index=len(opts) - 1)
+    i = opts.index(pick)
+    contrib = jn.contributions(snaps[i], snaps[i + 1], cfg)
+    labels = {pid: p.label for pid, p in cfg.positions.items()}
+    if cfg.physical_gold:
+        labels[pf.GOLD_ID] = cfg.physical_gold.label
+    contrib = contrib[contrib.abs() > 0.5]
+    fig = go.Figure(
+        go.Bar(
+            y=[labels.get(k, k) for k in contrib.index],
+            x=contrib.values,
+            orientation="h",
+            marker_color=["#c0504d" if v < 0 else "#5a9e6f" for v in contrib.values],
+            hovertemplate="%{y}: %{x:,.0f} €<extra></extra>",
+        )
+    )
+    fig.update_xaxes(title="€")
+    st.plotly_chart(fig_style(fig, 60 + 28 * max(len(contrib), 1)), width="stretch")
+    big = contrib[contrib.abs() > 0.2 * max(contrib.abs().max(), 1)]
+    if snaps[i + 1].flows or (len(big) >= 2 and (big > 0).any() and (big < 0).any()):
+        st.caption(
+            "Si en aquest període hi ha hagut traspassos entre fons o aportacions, una part dels canvis no és rendiment: "
+            "cal interpretar-los a mà."
+        )
+
+
+# ============================================================================= FONS
+@st.cache_data(show_spinner=False, ttl=3600)
+def fund_month(symbol: str, _nonce: int) -> pd.Series:
+    s = daily(symbol, _nonce)
+    return s.resample("ME").last().dropna() if len(s) else s
+
+
+def fund_stats(m: pd.Series) -> dict[str, float]:
+    r = m.pct_change().dropna()
+    out: dict[str, float] = {}
+    for yrs in (1, 3, 5):
+        if len(m) > 12 * yrs:
+            out[f"{yrs}a"] = float((m.iloc[-1] / m.iloc[-1 - 12 * yrs]) ** (1 / yrs) - 1)
+    out["total"] = mt.cagr(m) if len(m) > 12 else float("nan")
+    out["vol"] = mt.ann_vol(r) if len(r) > 6 else float("nan")
+    out["dd"] = mt.max_drawdown(m).depth if len(m) > 2 else float("nan")
+    return out
+
+
+def page_funds() -> None:
+    st.header("Fons")
+    st.caption(
+        "Cost, comportament de cada fons contra el seu índex de referència i alternatives trobades. "
+        "Les alternatives no estan verificades una per una (sobretot si es poden traspassar)."
+    )
+    rows = []
+    for pid, row in h.iterrows():
+        p = cfg.positions.get(str(pid))
+        if p is None:
+            continue
+        ter = p.ter
+        rows.append(
+            {
+                "Posició": p.label,
+                "Import": eur(float(row["invested"])),
+                "Cost anual": pct(ter, 2) if ter else "—",
+                "Cost en €/any": eur(float(row["invested"]) * ter) if ter else "—",
+                "ISIN": p.isin or "—",
+            }
+        )
+    total_cost = sum(
+        float(h.loc[k, "invested"]) * (cfg.positions[k].ter or 0)
+        for k in h.index
+        if k in cfg.positions
+    )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption(f"Cost total estimat dels fons amb cost conegut: **{eur(total_cost)} l'any**.")
+
+    priced = [pid for pid, p in cfg.positions.items() if p.yahoo and pid in h.index]
+    pick = st.selectbox("Fitxa del fons", priced, format_func=lambda k: cfg.positions[k].label)
+    p = cfg.positions[pick]
+    m = fund_month(p.yahoo or "", nonce)
+    if not len(m):
+        st.warning("No hi ha preus d'aquest fons.")
+        return
+    proxy = p.proxy if isinstance(p.proxy, str) else None
+    c = st.columns(5)
+    stt = fund_stats(m)
+    c[0].metric("Retorn 1 any", pct(stt.get("1a"), 1, True))
+    c[1].metric("Retorn anual 3 anys", pct(stt.get("3a"), 1, True))
+    c[2].metric(f"Retorn anual des del {m.index[0]:%Y}", pct(stt["total"], 1, True))
+    c[3].metric("Volatilitat", pct(stt["vol"]))
+    c[4].metric("Caiguda màxima", pct(stt["dd"]))
+    if p.yahoo_note:
+        st.caption(f"Nota: {p.yahoo_note}.")
+    fig = go.Figure()
+    base = m / m.iloc[0] * 100
+    fig.add_trace(go.Scatter(x=base.index, y=base.values, name=p.label))
+    if proxy and proxy in market.returns.columns:
+        pr = market.returns[proxy].loc[m.index[0] + pd.offsets.MonthEnd(1) :]
+        lv = (1 + pr).cumprod() * 100
+        fig.add_trace(
+            go.Scatter(
+                x=lv.index,
+                y=lv.values,
+                name=f"Índex: {DESCRIPTIONS.get(proxy, proxy)}",
+                line={"dash": "dash"},
+            )
+        )
+        t = mt.tracking(pr, m.pct_change().dropna())
+        st.caption(
+            f"Contra l'índex ({int(t['n'])} mesos): correlació {t['corr']:.3f}, diferència anual "
+            f"{pct(t['diff_ann'], 1, True)}, error de seguiment {pct(t['te'])}."
+        )
+    for alt in cfg.alternatives.get(pick, []):
+        if alt.yahoo:
+            am = fund_month(alt.yahoo, nonce)
+            am = am.loc[m.index[0] :] if len(am) else am
+            if len(am) > 1:
+                fig.add_trace(
+                    go.Scatter(
+                        x=am.index,
+                        y=(am / am.iloc[0] * 100).values,
+                        name=f"Alternativa: {alt.label}",
+                        line={"dash": "dot"},
+                    )
+                )
+    fig.update_yaxes(title="valor (100 = inici)")
+    st.plotly_chart(fig_style(fig, 380), width="stretch")
+    alts = cfg.alternatives.get(pick, [])
+    if alts:
+        amount = float(h.loc[pick, "invested"]) if pick in h.index else 0.0
+        st.subheader("Alternatives")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Fons": a.label,
+                        "ISIN": a.isin or "—",
+                        "Cost": pct(a.ter, 2) if a.ter is not None else "—",
+                        "Estalvi €/any": eur(amount * ((p.ter or 0) - a.ter))
+                        if a.ter is not None and p.ter is not None
+                        else "—",
+                        "Nota": a.note,
+                    }
+                    for a in alts
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        st.caption(
+            "Estalvi positiu = l'alternativa és més barata. Un canvi de fons segueix les regles de l'IPS "
+            "(traspàs, i entrada al diari de decisions si és un moviment gran)."
+        )
+
+
+# ============================================================================= PREVISIONS I DIARI
+def page_journal() -> None:
+    st.header("Previsions i diari de decisions")
+    j = jn.load_journal(JOURNAL_PATH)
+    today_d = pd.Timestamp.today().date()
+    score, n = jn.brier(j.forecasts)
+    open_f = [f for f in j.forecasts if f.outcome is None]
+    due = [f for f in open_f if f.resolves <= today_d]
+    c = st.columns(4)
+    c[0].metric("Previsions obertes", len(open_f))
+    c[1].metric("Vençudes per resoldre", len(due))
+    c[2].metric("Resoltes", n)
+    c[3].metric(
+        "Puntuació de Brier",
+        "—" if n == 0 else f"{score:.3f}".replace(".", ","),
+        help="Mitjana de (probabilitat − resultat)². 0,25 equival a tirar una moneda; com més baix, millor.",
+    )
+    if n < 20:
+        st.caption(
+            f"Amb {n} previsions resoltes, la puntuació encara no diu res: calen unes 20 perquè les probabilitats "
+            "es puguin considerar validades (regla de la skill). No han de moure diners per si soles."
+        )
+
+    st.subheader("Previsions")
+    tab = pd.DataFrame(
+        [
+            {
+                "Previsió": f.text,
+                "Probabilitat": pct(f.probability, 0),
+                "Creada": f"{f.created:%d/%m/%Y}",
+                "Es resol": f"{f.resolves:%d/%m/%Y}",
+                "Resultat": "✅ sí"
+                if f.outcome is True
+                else (
+                    "❌ no"
+                    if f.outcome is False
+                    else ("⏰ vençuda" if f.resolves <= today_d else "oberta")
+                ),
+                "Nota": f.note,
+            }
+            for f in sorted(j.forecasts, key=lambda x: x.resolves)
+        ]
+    )
+    st.dataframe(tab, hide_index=True, width="stretch")
+    a, b = st.columns(2)
+    with a.form("resolve"):
+        st.markdown("**Resoldre una previsió**")
+        if open_f:
+            fid = st.selectbox(
+                "Previsió",
+                [f.id for f in open_f],
+                format_func=lambda i: next(f.text for f in open_f if f.id == i),
+            )
+            out = st.radio("Resultat", ["Sí, s'ha complert", "No"], horizontal=True)
+            note = st.text_input("Font o nota")
+            if st.form_submit_button("Desar el resultat"):
+                for f in j.forecasts:
+                    if f.id == fid:
+                        f.outcome = out.startswith("Sí")
+                        f.note = note or f.note
+                jn.save_journal(j, JOURNAL_PATH)
+                st.success("Desat.")
+                st.rerun()
+        else:
+            st.caption("No hi ha previsions obertes.")
+            st.form_submit_button("Desar el resultat", disabled=True)
+    with b.form("new_forecast", clear_on_submit=True):
+        st.markdown("**Nova previsió** (binària i comprovable)")
+        text = st.text_input(
+            "Previsió", placeholder="p. ex. El BCE abaixa tipus abans del 30/06/2027"
+        )
+        prob = st.slider("Probabilitat %", 1, 99, 50)
+        res = st.date_input("Es resol el", value=today_d + dt.timedelta(days=90))
+        src = st.text_input("Font", placeholder="revisió mensual, expert…")
+        if st.form_submit_button("Afegir") and text:
+            j.forecasts.append(
+                jn.Forecast(
+                    id=f"{today_d:%Y-%m-%d}-{len(j.forecasts) + 1}",
+                    text=text,
+                    probability=prob / 100,
+                    created=today_d,
+                    resolves=res,
+                    source=src,
+                )
+            )
+            jn.save_journal(j, JOURNAL_PATH)
+            st.success("Afegida.")
+            st.rerun()
+    if n:
+        cal = jn.calibration(j.forecasts)
+        fig = go.Figure()
+        fig.add_trace(
+            go.Scatter(
+                x=[0, 100],
+                y=[0, 100],
+                mode="lines",
+                name="calibratge perfecte",
+                line={"dash": "dot"},
+            )
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=cal["mean_p"] * 100,
+                y=cal["hit_rate"] * 100,
+                mode="markers+text",
+                name="les teves previsions",
+                text=[f"n={k}" for k in cal["n"]],
+                textposition="top center",
+                marker={"size": 12},
+            )
+        )
+        fig.update_xaxes(title="probabilitat donada (%)", range=[0, 100])
+        fig.update_yaxes(title="s'han complert (%)", range=[0, 100])
+        st.plotly_chart(fig_style(fig, 320), width="stretch")
+
+    st.subheader("Diari de decisions")
+    st.caption(
+        "L'IPS demana una entrada per a cada moviment gran: hipòtesi, què la refutaria i data de revisió."
+    )
+    drows = []
+    for d in sorted(j.decisions, key=lambda x: x.date, reverse=True):
+        flags = []
+        if d.amount and d.amount > 3000 and not d.refutation:
+            flags.append("falta què la refutaria")
+        if d.review and d.review <= today_d:
+            flags.append("revisió vençuda")
+        drows.append(
+            {
+                "Data": f"{d.date:%d/%m/%Y}",
+                "Decisió": d.title,
+                "Import": eur(d.amount) if d.amount else "—",
+                "Estat": d.status,
+                "Revisió": f"{d.review:%d/%m/%Y}" if d.review else "—",
+                "Hipòtesi": d.hypothesis,
+                "Què la refutaria": d.refutation,
+                "Avisos": ", ".join(flags),
+            }
+        )
+    st.dataframe(pd.DataFrame(drows), hide_index=True, width="stretch")
+    with st.form("new_decision", clear_on_submit=True):
+        st.markdown("**Nova decisió**")
+        cc = st.columns(3)
+        title = cc[0].text_input("Decisió")
+        amount = cc[1].number_input("Import (€)", min_value=0.0, step=100.0)
+        review = cc[2].date_input("Data de revisió", value=today_d + dt.timedelta(days=90))
+        hyp = st.text_input("Hipòtesi (per què)")
+        ref = st.text_input("Què la refutaria (què et faria desfer-la)")
+        status = st.selectbox("Estat", ["decidit", "fet", "pendent", "descartat"])
+        if st.form_submit_button("Afegir al diari") and title:
+            j.decisions.append(
+                jn.Decision(
+                    date=today_d,
+                    title=title,
+                    amount=amount or None,
+                    hypothesis=hyp,
+                    refutation=ref,
+                    review=review,
+                    status=status,
+                )
+            )
+            jn.save_journal(j, JOURNAL_PATH)
+            st.success("Afegida.")
+            st.rerun()
+
+    soon = sorted(
+        [(f.resolves, f"Es resol: {f.text}") for f in open_f if f.resolves >= today_d]
+        + [
+            (d.review, f"Revisió: {d.title}")
+            for d in j.decisions
+            if d.review and d.review >= today_d
+        ],
+    )[:8]
+    if soon:
+        st.subheader("Properes dates")
+        for when, what in soon:
+            st.markdown(f"- **{when:%d/%m/%Y}** · {what}")
+
+
+# ============================================================================= EXPERTS
+EXPERTS_DIR = PRIVATE / "experts"
+EXPERTS_PATH = EXPERTS_DIR / "experts.local.yaml"
+CLAIMS_PATH = EXPERTS_DIR / "claims.local.yaml"
+ARROW = {"up": "↑", "down": "↓"}
+BUCKETS = {
+    "borsa_mundial": "Borsa mundial",
+    "borsa_europa": "Borsa europea",
+    "borsa_japo": "Borsa japonesa",
+    "emergents": "Emergents",
+    "or": "Or",
+    "dolar": "Dòlar (+ = més fort)",
+    "tipus": "Tipus del bo EUA a 10 anys",
+}
+STATUS = {
+    "open": "oberta",
+    "hit": "✅ encert",
+    "miss": "❌ error",
+    "vague": "no verificable",
+    "no_data": "sense preus",
+}
+KINDS = {
+    "direction": "direcció (puja o baixa)",
+    "level": "nivell en una data",
+    "touch": "toca un nivell abans d'una data",
+    "event": "esdeveniment (es resol a mà)",
+    "vague": "no verificable",
+}
+
+
+def fmt_move(move: float | None, unit: str) -> str:
+    if move is None or not np.isfinite(move):
+        return "sense xifra"
+    if unit == "yield":
+        return f"{move:+.2f} pp".replace(".", ",")
+    return f"{move:+.0f} %".replace(".", ",")
+
+
+def view_cell(v: pd.Series) -> str:
+    cond = " (condicional)" if v["conditional"] else ""
+    return f"{ARROW.get(str(v['direction']), '')} {fmt_move(v['move'], str(v['unit']))} · {v['horizon']:%m/%Y}{cond}"
+
+
+def page_experts() -> None:
+    st.header("Opinions d'experts")
+    st.info(
+        "Cap opinió no mou diners per si sola: mana l'IPS. Un expert no té pes fins que té unes 20 "
+        "afirmacions resoltes i encerta més que el que encertaria qualsevol per defecte (la *taxa base*). "
+        "Ja vam provar les condicions d'un analista que són a l'IPS (H9) i no tenien valor predictiu."
+    )
+    ef = ec.load_experts(EXPERTS_PATH)
+    cf = ec.load_claims(CLAIMS_PATH)
+    if not ef.experts:
+        st.warning("Encara no hi ha cap expert. Afegeix el primer canal aquí sota.")
+        experts_admin(ef)
+        return
+    names = {e.id: e.name for e in ef.experts}
+    today_d = pd.Timestamp.today().date()
+    syms = tuple(
+        sorted(
+            {
+                ec.INSTRUMENTS[c.instrument].yahoo
+                for c in cf.claims
+                if c.instrument in ec.INSTRUMENTS
+            }
+        )
+    )
+    px_ = load_prices(syms, nonce) if syms else {}
+    ev = ec.evaluate(cf.claims, px_, today_d)
+    pending_v = [v for v in cf.videos if v.pending]
+
+    c = st.columns(4)
+    c[0].metric("Experts", len(ef.experts))
+    c[1].metric(
+        "Vídeos analitzats",
+        sum(v.processed is not None for v in cf.videos),
+        f"{len(pending_v)} pendents" if pending_v else None,
+        delta_color="off",
+        delta_arrow="off",
+    )
+    c[2].metric("Afirmacions", len(cf.claims))
+    n_res = int(ev["status"].isin(["hit", "miss"]).sum()) if len(ev) else 0
+    c[3].metric("Resoltes", n_res)
+    process_panel(len(pending_v))
+
+    # --- scorecard
+    st.subheader("Historial de cada expert")
+    if len(ev):
+        sc = ec.scorecard(ev)
+        tab = pd.DataFrame(
+            {
+                "Expert": [names.get(str(i), str(i)) for i in sc.index],
+                "Afirmacions": sc["claims"].astype(int),
+                "No verificables": [pct(x, 0) for x in sc["vague_share"]],
+                "Obertes": sc["open"].astype(int),
+                "Resoltes": sc["resolved"].astype(int),
+                "Encerts": [pct(x, 0) for x in sc["hit_rate"]],
+                "Taxa base": [pct(x, 0) for x in sc["base_rate"]],
+                "Avantatge": [pct(x, 0, True) for x in sc["edge"]],
+                "Brier": [
+                    "—" if not np.isfinite(b) else f"{b:.3f} (n={n})".replace(".", ",")
+                    for b, n in zip(sc["brier"], sc["n_brier"], strict=True)
+                ],
+                "Prou mostra": ["sí" if e else "encara no" for e in sc["enough"]],
+            }
+        )
+        st.dataframe(tab, hide_index=True, width="stretch")
+        st.caption(
+            "**Taxa base**: com sovint s'hauria complert l'afirmació per pura estadística, amb els preus "
+            "dels 20 anys anteriors al dia que es va dir (sense mirar el futur). Dir «la borsa pujarà d'aquí a un "
+            "any» encerta prop del 70 % de les vegades sense saber res. **Avantatge** = encerts − taxa base: "
+            "només un avantatge positiu i sostingut amb 20 o més afirmacions resoltes diu alguna cosa."
+        )
+    else:
+        st.caption("Encara no hi ha afirmacions.")
+
+    # --- open views
+    views = ec.open_views(cf.claims, px_, today_d)
+    st.subheader("Què opina cadascú ara")
+    if views.empty:
+        st.caption("No hi ha opinions obertes amb data i actiu concrets.")
+    else:
+        v2 = views.copy()
+        v2["Actiu"] = [ec.INSTRUMENTS[str(i)].label for i in v2["instrument"]]
+        v2["Expert"] = [names.get(str(e), str(e)) for e in v2["expert"]]
+        v2["cell"] = [view_cell(r) for _, r in v2.iterrows()]
+        mat = v2.pivot_table(index="Actiu", columns="Expert", values="cell", aggfunc="last").fillna(
+            ""
+        )
+        st.dataframe(mat, width="stretch")
+        disagree = [
+            ec.INSTRUMENTS[str(i)].label
+            for i, g in views.groupby("instrument")
+            if g["direction"].nunique() > 1
+        ]
+        st.caption(
+            "Cada casella: direcció, moviment que implica des d'avui i data límit. "
+            + (
+                f"**Discrepen** en: {', '.join(disagree)}."
+                if disagree
+                else "Cap discrepància entre experts."
+            )
+        )
+
+        # --- scenario
+        st.subheader("Si l'expert té raó, què li passa a la cartera?")
+        betas = eim.betas_to_world(market.returns.dropna(subset=["World"]))
+        options = [*sorted(views["expert"].unique().tolist()), "__consens__"]
+        who = st.selectbox(
+            "Escenari",
+            options,
+            format_func=lambda e: (
+                "Consens (mediana dels experts)" if e == "__consens__" else names.get(e, e)
+            ),
+        )
+        mine = views if who == "__consens__" else views[views["expert"] == who]
+        buckets = eim.consensus_shocks(views) if who == "__consens__" else eim.bucket_shocks(mine)
+        if not buckets:
+            st.caption(
+                "Aquest expert no dona cap xifra ni nivell sobre actius que tinguis; no es pot convertir en escenari."
+            )
+        else:
+            shocks = eim.proxy_shocks(buckets, betas)
+            imp = eim.scenario_impact(h, cfg, shocks)
+            inv = float(h["invested"].sum())
+            loss = float(imp["change"].sum())
+            k = st.columns(3)
+            k[0].metric(
+                "Canvi de la cartera invertida",
+                eur(loss),
+                pct(loss / inv, 1, True),
+                delta_color="normal",
+            )
+            k[1].metric(
+                "Límit de pèrdua de l'IPS",
+                pct(cfg.loss_limit, 0),
+                "dins del límit" if loss / inv >= cfg.loss_limit else "el supera",
+                delta_color="normal" if loss / inv >= cfg.loss_limit else "inverse",
+                delta_arrow="off",
+            )
+            k[2].metric("Horitzó de les opinions", f"fins al {mine['horizon'].max():%m/%Y}")
+            st.markdown(
+                "**Supòsits de l'escenari:** "
+                + "; ".join(
+                    f"{BUCKETS.get(b, b)} {fmt_move(v if b == 'tipus' else v * 100, 'yield' if b == 'tipus' else 'price')}"
+                    for b, v in buckets.items()
+                )
+            )
+            left, right = st.columns([3, 2])
+            with left:
+                d = imp[imp["change"].abs() > 0.5].sort_values("change")
+                fig = go.Figure(
+                    go.Bar(
+                        x=d["change"],
+                        y=d["label"],
+                        orientation="h",
+                        marker_color=["#c0504d" if x < 0 else "#5a9e6f" for x in d["change"]],
+                        text=[
+                            f"{eur(x)} ({pct(s, 0, True)})"
+                            for x, s in zip(d["change"], d["shock"], strict=True)
+                        ],
+                        textposition="auto",
+                    )
+                )
+                fig.update_layout(title="Canvi per fons (€)", hovermode="closest")
+                fig.update_yaxes(autorange="reversed")
+                st.plotly_chart(fig_style(fig, max(260, 28 * len(d) + 80)), width="stretch")
+            with right:
+                aft = eim.after_shock(imp, cfg)
+                st.dataframe(
+                    pd.DataFrame(
+                        {
+                            "Bloc": aft["label"],
+                            "Ara": [pct(x) for x in aft["before"]],
+                            "Després": [pct(x) for x in aft["after"]],
+                            "Banda": [
+                                f"{pct(lo, 0)}–{pct(hi, 0)}" if np.isfinite(lo) else "—"
+                                for lo, hi in zip(aft["lo"], aft["hi"], strict=True)
+                            ],
+                        }
+                    ),
+                    hide_index=True,
+                    width="stretch",
+                )
+                moves = aft[aft["outside"]]
+                if len(moves):
+                    st.warning(
+                        "**Què diria la regla:** "
+                        + "; ".join(
+                            f"{r['label']} surt de la banda ({pct(r['after'])}); tornar al {pct(cfg.blocks[str(b)].target, 0)} "
+                            f"vol dir {'comprar' if r['rebalance_eur'] > 0 else 'vendre'} {eur(abs(r['rebalance_eur']))}"
+                            for b, r in moves.iterrows()
+                        )
+                        + ". La regla actua quan passa, no abans."
+                    )
+                else:
+                    st.success(
+                        "**Què diria la regla:** res. Cap bloc no surt de la seva banda; no cal fer cap moviment."
+                    )
+            if who != "__consens__":
+                others = views[views["expert"] != who]
+                contra = []
+                for _, v in mine.iterrows():
+                    opp = others[
+                        (others["bucket"] == v["bucket"]) & (others["direction"] != v["direction"])
+                    ]
+                    contra += [
+                        f"{names.get(str(o['expert']), o['expert'])}: {ec.INSTRUMENTS[str(o['instrument'])].label} "
+                        f"{ARROW.get(str(o['direction']), '')} {fmt_move(o['move'], str(o['unit']))} — {o['text']}"
+                        for _, o in opp.iterrows()
+                    ]
+                rec = ec.scorecard(ev).loc[who] if who in set(ev["expert"]) else None
+                lines = []
+                if rec is not None:
+                    lines.append(
+                        f"Historial: {int(rec['resolved'])} afirmacions resoltes"
+                        + (
+                            f", encerta el {pct(rec['hit_rate'], 0)} contra una taxa base del {pct(rec['base_rate'], 0)}"
+                            if rec["resolved"]
+                            else ""
+                        )
+                        + ("." if rec["enough"] else " (encara massa poques per fiar-s'hi).")
+                    )
+                inc = next((e.incentives for e in ef.experts if e.id == who), "")
+                if inc:
+                    lines.append(f"Possibles interessos: {inc}.")
+                lines += [f"Hi discrepa {x}" for x in contra] or [
+                    "Cap altre expert no hi discrepa ara mateix."
+                ]
+                st.markdown("**Contrapunt**\n\n" + "\n".join(f"- {x}" for x in lines))
+            st.caption(eim.ASSUMPTIONS)
+
+    # --- all claims
+    st.subheader("Totes les afirmacions")
+    if len(ev):
+        f1, f2 = st.columns(2)
+        who_f = f1.multiselect(
+            "Expert", sorted(ev["expert"].unique()), format_func=lambda e: names.get(e, e)
+        )
+        st_f = f2.multiselect("Estat", list(STATUS), format_func=lambda s: STATUS[s])
+        show = ev
+        if who_f:
+            show = show[show["expert"].isin(who_f)]
+        if st_f:
+            show = show[show["status"].isin(st_f)]
+        by_id = {c.id: c for c in cf.claims}
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "Dita": [f"{d:%d/%m/%Y}" for d in show["said"]],
+                    "Expert": [names.get(str(e), str(e)) for e in show["expert"]],
+                    "Afirmació": show["text"],
+                    "Tipus": [KINDS[str(k)] for k in show["kind"]],
+                    "Fins al": [
+                        f"{d:%d/%m/%Y}" if d is not None and pd.notna(d) else "—"
+                        for d in show["horizon"]
+                    ],
+                    "Prob.": [
+                        pct(p, 0) if p is not None and pd.notna(p) else "—"
+                        for p in show["probability"]
+                    ],
+                    "Estat": [STATUS[str(s)] for s in show["status"]],
+                    "Taxa base": [pct(b, 0) for b in show["base_rate"]],
+                    "Condició": [by_id[i].condition for i in show["id"]],
+                    "Vídeo": [
+                        f"https://www.youtube.com/watch?v={by_id[i].video}"
+                        + (f"&t={_secs(by_id[i].minute)}s" if by_id[i].minute else "")
+                        if by_id[i].video
+                        else ""
+                        for i in show["id"]
+                    ],
+                }
+            ).iloc[::-1],
+            hide_index=True,
+            width="stretch",
+            column_config={"Vídeo": st.column_config.LinkColumn("Vídeo", display_text="obrir")},
+        )
+
+    a, b = st.columns(2)
+    open_ev = [c for c in cf.claims if c.kind == "event" and c.outcome is None]
+    with a.form("resolve_claim"):
+        st.markdown("**Resoldre un esdeveniment** (les afirmacions sobre preus es resolen soles)")
+        if open_ev:
+            cid = st.selectbox(
+                "Afirmació", [c.id for c in open_ev], format_func=lambda i: by_id_text(open_ev, i)
+            )
+            out = st.radio("Resultat", ["S'ha complert", "No"], horizontal=True)
+            note = st.text_input("Font")
+            if st.form_submit_button("Desar"):
+                for cl_ in cf.claims:
+                    if cl_.id == cid:
+                        cl_.outcome = out.startswith("S'ha")
+                        cl_.note = note or cl_.note
+                ec.save_claims(cf, CLAIMS_PATH)
+                st.rerun()
+        else:
+            st.caption("No hi ha esdeveniments oberts.")
+            st.form_submit_button("Desar", disabled=True)
+    with b.form("add_claim", clear_on_submit=True):
+        st.markdown("**Afegir una afirmació a mà**")
+        e_id = st.selectbox("Expert", list(names), format_func=lambda e: names[e])
+        text = st.text_input("Què diu (resumit)")
+        kind = st.selectbox(
+            "Tipus", [k for k in KINDS if k != "vague"], format_func=lambda k: KINDS[k]
+        )
+        cc = st.columns(2)
+        inst = cc[0].selectbox(
+            "Actiu", list(ec.INSTRUMENTS), format_func=lambda i: ec.INSTRUMENTS[i].label
+        )
+        direction = cc[1].radio(
+            "Direcció",
+            ["up", "down"],
+            format_func=lambda d: "puja / per sobre" if d == "up" else "baixa / per sota",
+            horizontal=True,
+        )
+        cc = st.columns(3)
+        thr = cc[0].number_input("Nivell (si n'hi ha)", value=0.0)
+        mag = cc[1].number_input("Moviment esperat % (o pp)", value=0.0)
+        hor = cc[2].date_input("Fins al", value=today_d + dt.timedelta(days=182))
+        said = st.date_input("Dit el", value=today_d)
+        if st.form_submit_button("Afegir") and text:
+            try:
+                cf.claims.append(
+                    ec.Claim(
+                        id=ec.next_claim_id(cf, e_id, said),
+                        expert=e_id,
+                        said=said,
+                        kind=kind,
+                        text=text,
+                        instrument=None if kind == "event" else inst,
+                        direction=None if kind == "event" else direction,
+                        threshold=thr or None,
+                        magnitude=mag or None,
+                        horizon=hor,
+                    )
+                )
+                ec.save_claims(cf, CLAIMS_PATH)
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    video_picker(ef, cf)
+    experts_admin(ef)
+
+
+@st.cache_data(ttl=3600, show_spinner="Llegint els canals…")
+def channel_videos(
+    channels: tuple[tuple[str, str], ...],
+) -> tuple[list[tuple[str, str, str, dt.date, bool]], list[str]]:
+    """(expert id, video id, title, date, approximate?) of the active channels, plus errors.
+
+    `channels` only keys the cache: it changes when a channel is added or switched off.
+    """
+    errs: list[str] = []
+    rows = [
+        (e.id, v.id, v.title, v.published, v.approx)
+        for e, v in pipeline.list_videos(EXPERTS_DIR, errs.append)
+    ]
+    return rows, errs
+
+
+VIDEO_STATE = {
+    "new": "nou",
+    "pending": "per analitzar",
+    "skipped": "descartat",
+    "done": "analitzat",
+}
+
+
+def video_picker(ef: ec.ExpertsFile, cf: ec.ClaimsFile) -> None:
+    """List the channels' latest videos and let the user choose which ones to evaluate."""
+    st.subheader("Vídeos dels canals: tria quins s'avaluen")
+    flash = st.session_state.pop("videos_flash", None)
+    if flash:
+        msgs, n, changed = flash
+        if pipeline.BLOCKED_MSG in msgs:
+            st.warning(pipeline.BLOCKED_MSG)
+        for m in msgs:
+            if m != pipeline.BLOCKED_MSG:
+                st.caption(m)
+        done = []
+        if n:
+            done.append(f"{n} transcripcions baixades")
+        if changed:
+            done.append(f"{changed} vídeos canviats d'estat")
+        if done:
+            st.success(
+                " · ".join(done)
+                + ". Per extreure'n les afirmacions, prem «Processa» a dalt de tot."
+            )
+    by_id = {e.id: e for e in ef.experts}
+    active = tuple((e.id, e.channel_id or e.channel) for e in ef.experts if e.active)
+    feed, errs = channel_videos(active) if active else ([], [])
+    for m in errs:
+        st.caption(f"No s'ha pogut llegir un canal: {m}")
+
+    known = {v.id: v for v in cf.videos}
+    rows: dict[str, dict[str, object]] = {}
+    for eid, vid, title, pub, approx in feed:
+        rows[vid] = {
+            "expert": eid,
+            "id": vid,
+            "title": title,
+            "date": pub,
+            "state": "new",
+            "approx": approx,
+        }
+    for v in cf.videos:
+        state = "done" if v.processed else "skipped" if v.skipped else "pending"
+        rows[v.id] = {
+            "expert": v.expert,
+            "id": v.id,
+            "title": v.title,
+            "date": v.published,
+            "state": state,
+        }
+    if not rows:
+        st.caption("Encara no hi ha vídeos. Afegeix un canal aquí sota.")
+        return
+    items = sorted(rows.values(), key=lambda r: str(r["date"]), reverse=True)
+    table = pd.DataFrame(
+        {
+            "Avaluar": [r["state"] in ("pending", "done") for r in items],
+            "Data": [pd.Timestamp(str(r["date"])) for r in items],
+            "Títol": [r["title"] for r in items],
+            "Estat": [
+                VIDEO_STATE[str(r["state"])] + (" · data aprox." if r.get("approx") else "")
+                for r in items
+            ],
+            "Afirmacions": [sum(c.video == r["id"] for c in cf.claims) for r in items],
+            "Expert": [names_of(by_id, str(r["expert"])) for r in items],
+            "Resum": [known[str(r["id"])].summary if r["id"] in known else "" for r in items],
+            "Enllaç": [f"https://www.youtube.com/watch?v={r['id']}" for r in items],
+        }
+    )
+    with st.form("video_picker"):
+        edited = st.data_editor(
+            table,
+            hide_index=True,
+            width="stretch",
+            disabled=[c for c in table.columns if c != "Avaluar"],
+            column_config={
+                "Avaluar": st.column_config.CheckboxColumn("Avaluar", width="small"),
+                "Data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
+                "Títol": st.column_config.TextColumn("Títol", width="large"),
+                "Enllaç": st.column_config.LinkColumn("Enllaç", display_text="obrir"),
+            },
+            key="video_picker_table",
+        )
+        save = st.form_submit_button("Desar la selecció", type="primary")
+    left, right = st.columns([3, 1])
+    left.caption(
+        "La llista mostra els 30 últims vídeos de cada canal (més els curts recents) i els que ja "
+        "hi ha baixats. Als més antics, YouTube només diu «fa 3 mesos»: la data exacta es "
+        "comprova en baixar-los. **Nou** marcat → se'n baixa la transcripció. **Per analitzar** desmarcat → "
+        "queda descartat i Claude no el processarà. Els ja analitzats conserven les afirmacions."
+    )
+    if right.button("🔄 Actualitza la llista"):
+        channel_videos.clear()
+        st.rerun()
+    if not save:
+        return
+
+    picks: list[tuple[ec.ExpertCfg, Video]] = []
+    skip: dict[str, bool] = {}
+    for r, want in zip(items, edited["Avaluar"], strict=True):
+        vid, state = str(r["id"]), str(r["state"])
+        if state == "new" and want and str(r["expert"]) in by_id:
+            date_ = r["date"]
+            assert isinstance(date_, dt.date)
+            picks.append(
+                (
+                    by_id[str(r["expert"])],
+                    Video(vid, str(r["title"]), date_, approx=bool(r.get("approx"))),
+                )
+            )
+        elif state in ("pending", "skipped"):
+            skip[vid] = not bool(want)
+    msgs: list[str] = []
+    n = 0
+    if picks:
+        with st.status(f"Baixant {len(picks)} transcripcions…", expanded=True) as box:
+
+            def log(m: str) -> None:
+                msgs.append(m)
+                box.write(m)
+
+            n = pipeline.download(EXPERTS_DIR, picks, log)
+            box.update(label=f"{n} transcripcions baixades", state="complete")
+    changed = pipeline.set_skipped(EXPERTS_DIR, skip) if skip else 0
+    st.session_state["videos_flash"] = (msgs, n, changed)
+    st.rerun()
+
+
+@st.fragment(run_every=5)
+def process_progress() -> None:
+    """Follow the background extraction; reload the whole page when it ends."""
+    if not extract.is_running(EXPERTS_DIR):
+        st.rerun()
+    st.info("🤖 Claude està llegint els vídeos i n'extreu les afirmacions…")
+    st.code(extract.log_tail(EXPERTS_DIR, 15) or "Començant…", language=None)
+    st.caption("Cada vídeo triga uns minuts. Pots canviar de pantalla: la feina continua.")
+
+
+def process_panel(n_pending: int) -> None:
+    """Button that extracts the claims of the pending videos with headless Claude Code."""
+    if extract.is_running(EXPERTS_DIR):
+        process_progress()
+        return
+    tail = extract.log_tail(EXPERTS_DIR)
+    if tail:
+        failed = "✗" in tail
+        with st.expander("Última extracció" + (" (amb errors)" if failed else ""), expanded=failed):
+            st.code(tail, language=None)
+    if not n_pending:
+        return
+    if st.button(
+        f"🤖 Processa {n_pending} vídeo{'s' if n_pending > 1 else ''} pendent"
+        + ("s" if n_pending > 1 else ""),
+        type="primary",
+    ):
+        with st.spinner("Comprovant la sessió de Claude Code…"):
+            ok = extract.signed_in()
+        if ok is False:
+            st.warning(extract.LOGIN_MSG)
+            st.code("claude auth login", language="powershell")
+            return
+        extract.start_background(EXPERTS_DIR)
+        st.rerun()
+    st.caption(
+        "Claude Code llegeix cada transcripció i n'extreu les afirmacions seguint "
+        "`docs/EXPERTS.md`. Fa servir la teva sessió de Claude (sense clau d'API) i no té cap eina: "
+        "només llegeix i respon. Cada afirmació es valida abans de desar-la."
+    )
+
+
+def names_of(by_id: dict[str, ec.ExpertCfg], eid: str) -> str:
+    e = by_id.get(eid)
+    return e.name if e else eid
+
+
+def experts_admin(ef: ec.ExpertsFile) -> None:
+    """Add channels and switch them on or off."""
+    st.subheader("Canals")
+    left, right = st.columns(2)
+    with left.form("add_expert", clear_on_submit=True):
+        st.markdown("**Afegir un canal de YouTube**")
+        channel = st.text_input("Enllaç del canal", placeholder="https://www.youtube.com/@canal")
+        name = st.text_input("Nom (opcional; si no, el del canal)")
+        langs = st.multiselect(
+            "Idiomes de la transcripció, per ordre", ["es", "ca", "en"], default=["es", "en"]
+        )
+        inc = st.text_input(
+            "Possibles interessos", placeholder="p. ex. treballa per a un bròquer, ven cursos…"
+        )
+        if st.form_submit_button("Afegir") and channel:
+            try:
+                with st.spinner("Comprovant el canal…"):
+                    e = pipeline.add_expert(EXPERTS_DIR, channel, name, langs or None, inc)
+                st.success(f"Afegit: {e.name}. Els seus vídeos surten a la llista de dalt.")
+                channel_videos.clear()
+                st.rerun()
+            except (ValueError, YouTubeError) as exc:
+                st.error(f"No s'ha pogut afegir: {exc}")
+    left.caption(
+        "Es baixen les transcripcions automàtiques de YouTube (sense clau) a `private/experts/`. "
+        "Les afirmacions les extreu el botó «Processa» de dalt de tot."
+    )
+    if ef.experts:
+        with right.form("active_experts"):
+            st.markdown("**Canals actius**")
+            flags = {
+                e.id: st.checkbox(
+                    f"{e.name} · {e.channel}"
+                    + (f" · interessos: {e.incentives}" if e.incentives else ""),
+                    value=e.active,
+                    key=f"active_{e.id}",
+                )
+                for e in ef.experts
+            }
+            if st.form_submit_button("Desar"):
+                for e in ef.experts:
+                    e.active = flags[e.id]
+                ec.save_experts(ef, EXPERTS_PATH)
+                st.rerun()
+
+
+def _secs(minute: str) -> int:
+    parts = [int(p) for p in minute.split(":") if p.strip().isdigit()]
+    out = 0
+    for p in parts:
+        out = out * 60 + p
+    return out
+
+
+def by_id_text(claims: list[ec.Claim], cid: str) -> str:
+    return next(c.text for c in claims if c.id == cid)
+
+
+PAGES = {
+    "Avui": page_today,
+    "Evolució": page_evolution,
+    "Risc": page_risk,
+    "Laboratori": page_lab,
+    "Fons": page_funds,
+    "Senyals": page_signals,
+    "Previsions i diari": page_journal,
+    "Experts": page_experts,
+}
+PAGES[page]()
