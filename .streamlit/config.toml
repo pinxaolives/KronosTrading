@@ -1,0 +1,11 @@
+# Dashboard theme (see src/kronostrading/dashboard/ui.py for the chart palette).
+[theme]
+base = "dark"
+primaryColor = "#338ced"
+backgroundColor = "#0d1220"
+secondaryBackgroundColor = "#161d2d"
+textColor = "#e8ecf3"
+font = "sans-serif"
+baseRadius = "0.6rem"
+borderColor = "#263047"
+showWidgetBorder = true

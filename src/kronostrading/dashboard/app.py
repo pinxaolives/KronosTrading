@@ -21,6 +21,7 @@ import streamlit as st
 
 from kronostrading.dashboard import journal as jn
 from kronostrading.dashboard import portfolio as pf
+from kronostrading.dashboard import ui
 from kronostrading.experts import claims as ec
 from kronostrading.experts import extract, pipeline
 from kronostrading.experts import impact as eim
@@ -39,10 +40,12 @@ JOURNAL_PATH = PRIVATE / "portfolio" / "journal.local.yaml"
 CACHE = ROOT / "var" / "cache"
 PRICE_MAX_AGE_H = 12.0
 
-BLOCK_COLORS = {"RV": "#3b6fb6", "OR": "#d4a017", "RF": "#5a9e6f"}
-LINE_COLORS = ["#3b6fb6", "#c0504d", "#5a9e6f", "#8064a2", "#f79646", "#4bacc6", "#7f7f7f"]
+BLOCK_COLORS = ui.BLOCK
+LINE_COLORS = ui.SERIES
 
 st.set_page_config(page_title="KronosTrading · Cartera", page_icon="📈", layout="wide")
+ui.register_template()
+ui.inject_css()
 
 
 # ----------------------------------------------------------------------------- formatting
@@ -61,14 +64,31 @@ def pct(x: float | None, dec: int = 1, sign: bool = False) -> str:
 
 
 def fig_style(fig: go.Figure, height: int = 380) -> go.Figure:
+    titled = bool(fig.layout.title.text)
     fig.update_layout(
-        template="plotly_white",
+        template="kronos",
         height=height,
-        margin={"l": 10, "r": 10, "t": 40, "b": 10},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0},
+        # A title sits on top and the legend just above the plot, so they never collide.
+        margin={"l": 12, "r": 16, "t": 78 if titled else 44, "b": 24},
+        title={"y": 0.985, "yanchor": "top", "x": 0.01, "xanchor": "left"} if titled else {},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "x": 0, "title": None},
         hovermode="x unified",
     )
     return fig
+
+
+def signed(df: pd.DataFrame, cols: list[str]) -> Any:
+    """Colour text cells that start with + (green) or - (red); for st.dataframe."""
+
+    def color(v: object) -> str:
+        s = str(v).strip()
+        if s.startswith("+") and s.strip("+0,. %€") != "":
+            return f"color: {ui.GOOD_TEXT}"
+        if s.startswith(("-", "−")) and s.strip("-−0,. %€") != "":
+            return f"color: {ui.TONE_COLOR['bad']}"
+        return ""
+
+    return df.style.map(color, subset=[c for c in cols if c in df.columns])
 
 
 # ----------------------------------------------------------------------------- data (cached)
@@ -196,22 +216,26 @@ if "nonce" not in st.session_state:
     st.session_state["nonce"] = 0
 
 # ----------------------------------------------------------------------------- sidebar
+NAV_ICONS = {
+    "Avui": ":material/dashboard:",
+    "Evolució": ":material/trending_up:",
+    "Risc": ":material/shield:",
+    "Laboratori": ":material/science:",
+    "Fons": ":material/account_balance:",
+    "Senyals": ":material/sensors:",
+    "Previsions i diari": ":material/menu_book:",
+    "Experts": ":material/record_voice_over:",
+}
+
 with st.sidebar:
-    st.title("📈 Cartera")
-    page = st.radio(
-        "Pantalla",
-        [
-            "Avui",
-            "Evolució",
-            "Risc",
-            "Laboratori",
-            "Fons",
-            "Senyals",
-            "Previsions i diari",
-            "Experts",
-        ],
-        label_visibility="collapsed",
-    )
+    ui.brand("Cartera", "Seguiment de l'IPS")
+    with st.container(key="nav"):
+        page = st.radio(
+            "Pantalla",
+            list(NAV_ICONS),
+            format_func=lambda p: f"{NAV_ICONS[p]}&nbsp;&nbsp;{p}",
+            label_visibility="collapsed",
+        )
     st.divider()
     snap_labels = [f"{s.date:%d/%m/%Y}" for s in snaps]
     sel = st.selectbox("Revisió de referència", snap_labels, index=len(snaps) - 1)
@@ -221,7 +245,7 @@ with st.sidebar:
         ["Estimació d'avui", "Imports de la revisió"],
         help="L'estimació d'avui mou cada fons amb el seu preu diari des de la data de la revisió.",
     )
-    if st.button("🔄 Actualitzar preus"):
+    if st.button("Actualitzar preus", icon=":material/refresh:", width="stretch"):
         st.session_state["nonce"] += 1
         for p in (CACHE / "yahoo").glob("*.csv"):
             os.utime(p, (0, 0))  # mark stale so the next read refetches
@@ -250,49 +274,73 @@ if fp.exists():
     fred_date = s_.index[-1] if len(s_) else None
 
 with st.sidebar:
-    st.caption(
-        f"Última revisió: **{snaps[-1].date:%d/%m/%Y}** · preus fins al "
-        f"**{m2m['price_date'].max():%d/%m/%Y}** · dades mensuals fins al "
-        f"**{market.returns.index[-1]:%m/%Y}**"
-        + (f" · FRED fins al **{fred_date:%d/%m/%Y}**" if fred_date is not None else "")
+    st.markdown(
+        '<div class="kt-fresh">'
+        f"Última revisió <b>{snaps[-1].date:%d/%m/%Y}</b><br>"
+        f"Preus fins al <b>{m2m['price_date'].max():%d/%m/%Y}</b><br>"
+        f"Dades mensuals fins al <b>{market.returns.index[-1]:%m/%Y}</b>"
+        + (f"<br>FRED fins al <b>{fred_date:%d/%m/%Y}</b>" if fred_date is not None else "")
+        + "</div>",
+        unsafe_allow_html=True,
     )
-    st.caption("Dades privades: `private/`. No és assessorament financer.")
+    st.caption("Dades privades a `private/`. No és assessorament financer.")
 
 
 # ============================================================================= AVUI
 def page_today() -> None:
-    st.header("La cartera avui")
+    ui.page_header(
+        "La cartera avui",
+        "Valor, pesos contra les bandes i compliment de les regles de la política d'inversió.",
+        "Avui",
+    )
     total = float(m2m["estimate"].sum())
     total_snap = float(m2m["snapshot"].sum())
     inv = float(h["invested"].sum())
     prev = [s for s in snaps if s.date < snap.date]
-    c = st.columns(4)
-    c[0].metric(
-        "Valor estimat avui", eur(total), f"{eur(total - total_snap)} des del {snap.date:%d/%m}"
-    )
-    c[1].metric(
-        "Cartera invertida",
-        eur(inv),
-        help=f"Sense el fons d'emergència de {eur(cfg.emergency_fund)}",
-    )
+    ok = sum(r.ok for r in rules)
+    d_today = total - total_snap
+    cards = [
+        ui.Kpi(
+            "Valor estimat avui",
+            eur(total),
+            ui.pill(("+" if d_today >= 0 else "") + eur(d_today), "good" if d_today >= 0 else "bad")
+            + f" des del {snap.date:%d/%m}",
+            ui.BLUE,
+        ),
+        ui.Kpi(
+            "Cartera invertida",
+            eur(inv),
+            ui.esc(f"Sense el fons d'emergència ({eur(cfg.emergency_fund)})"),
+            ui.AQUA,
+        ),
+    ]
     if prev:
         p0 = prev[-1]
         t0 = sum(p0.positions.values()) + (
             cfg.physical_gold.oz * p0.gold_eur_oz if cfg.physical_gold else 0
         )
-        flows = snap.flows
-        c[2].metric(
-            "Canvi des de la revisió anterior",
-            eur(total_snap - t0 - flows),
-            pct((total_snap - t0 - flows) / t0, 2, True) + f" (des del {p0.date:%d/%m})",
+        chg = total_snap - t0 - snap.flows
+        cards.append(
+            ui.Kpi(
+                "Des de la revisió anterior",
+                ("+" if chg >= 0 else "") + eur(chg),
+                ui.pill(pct(chg / t0, 2, True), "good" if chg >= 0 else "bad")
+                + f" del {p0.date:%d/%m} al {snap.date:%d/%m}",
+                ui.POS if chg >= 0 else ui.NEG,
+            )
         )
-    ok = sum(r.ok for r in rules)
-    c[3].metric(
-        "Regles de l'IPS",
-        f"{ok} de {len(rules)} OK",
-        "tot correcte" if ok == len(rules) else "hi ha alertes",
-        delta_color="normal" if ok == len(rules) else "inverse",
+    n_bad = len(rules) - ok
+    cards.append(
+        ui.Kpi(
+            "Regles de l'IPS",
+            f"{ok} de {len(rules)}",
+            ui.pill("tot correcte", "good")
+            if not n_bad
+            else ui.pill(f"{n_bad} alerta{'es' if n_bad > 1 else ''}", "warn") + " es compleixen",
+            ui.GOOD if not n_bad else ui.WARN,
+        )
     )
+    ui.kpis(cards)
     unpriced = m2m[~m2m["priced"]]["label"].tolist()
     st.caption(
         "Estimació: cada fons es mou amb el seu valor liquidatiu (que arriba amb 1-2 dies de retard). "
@@ -300,65 +348,103 @@ def page_today() -> None:
         + " ".join(f"{p.label}: {p.yahoo_note}." for p in cfg.positions.values() if p.yahoo_note)
     )
 
-    left, right = st.columns([3, 2])
+    left, right = st.columns([3, 2], gap="large")
     with left:
         st.subheader("Pesos contra les bandes")
         bw = pf.block_weights(h, cfg)
+        xmax = max(70.0, float(bw["weight"].max()) * 115)
         fig = go.Figure()
+        labels = [str(r["label"]) for _, r in bw.iterrows()]
+        fig.add_trace(  # track
+            go.Bar(
+                y=labels,
+                x=[xmax] * len(bw),
+                orientation="h",
+                marker={"color": ui.rgba(ui.INK, 0.04), "cornerradius": 6},
+                width=0.62,
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+        notes = []
         for i, (_bid, row) in enumerate(bw.iterrows()):
-            if np.isfinite(row["lo"]):
+            w = float(row["weight"])
+            has_band = bool(np.isfinite(row["lo"]))
+            inside = (not has_band) or (row["lo"] <= w <= row["hi"])
+            if has_band:
                 fig.add_shape(
                     type="rect",
                     x0=row["lo"] * 100,
                     x1=row["hi"] * 100,
-                    y0=i - 0.4,
-                    y1=i + 0.4,
-                    fillcolor="rgba(255,165,0,0.10)",
-                    line={"color": "#ff9f1c", "width": 2},
-                    layer="above",
+                    y0=i - 0.36,
+                    y1=i + 0.36,
+                    fillcolor=ui.rgba(ui.INK, 0.10),
+                    line={"color": ui.rgba(ui.INK, 0.45), "width": 1, "dash": "dot"},
+                    layer="below",
                 )
             fig.add_shape(
                 type="line",
                 x0=row["target"] * 100,
                 x1=row["target"] * 100,
-                y0=i - 0.45,
-                y1=i + 0.45,
-                line={"color": "#e63946", "width": 3},
-                layer="above",
+                y0=i - 0.42,
+                y1=i + 0.42,
+                line={"color": ui.INK, "width": 3},
+            )
+            band_txt = (
+                f"banda {pct(row['lo'], 0)}–{pct(row['hi'], 0)}" if has_band else "sense banda"
+            )
+            state = "✓ dins" if inside else "! fora"
+            color = ui.GOOD_TEXT if inside else ui.WARN
+            notes.append(
+                f"<b>{pct(w)}</b>  <span style='color:{color}'>{state}</span>"
+                f"<br><span style='color:{ui.INK_3}'>objectiu {pct(row['target'], 0)} · {band_txt}</span>"
             )
         fig.add_trace(
             go.Bar(
-                y=[r["label"] for _, r in bw.iterrows()],
+                y=labels,
                 x=bw["weight"].astype(float) * 100,
                 orientation="h",
-                marker_color=[BLOCK_COLORS.get(str(b), "#888") for b in bw.index],
-                text=[pct(float(v)) for v in bw["weight"]],
-                textposition="outside",
+                width=0.34,
+                marker={"color": [BLOCK_COLORS.get(str(b), ui.INK_2) for b in bw.index]},
                 hovertemplate="%{y}: %{x:.1f} %<extra></extra>",
+                showlegend=False,
             )
         )
-        fig.update_xaxes(
-            title="% de la cartera invertida", range=[0, max(70, float(bw["weight"].max()) * 110)]
+        for i, txt in enumerate(notes):
+            fig.add_annotation(
+                x=xmax,
+                y=i,
+                text=txt,
+                showarrow=False,
+                xanchor="left",
+                align="left",
+                xshift=12,
+                font={"size": 11.5, "color": ui.INK},
+            )
+        fig.update_xaxes(range=[0, xmax], showgrid=False, showticklabels=False)
+        fig.update_yaxes(showgrid=False, tickfont={"size": 13, "color": ui.INK}, automargin=True)
+        fig = fig_style(fig, 250)
+        fig.update_layout(
+            barmode="overlay", hovermode="closest", margin={"l": 8, "r": 215, "t": 12, "b": 8}
         )
-        fig.update_layout(showlegend=False)
-        st.plotly_chart(fig_style(fig, 260), width="stretch")
-        st.caption("Requadre taronja: banda de l'IPS · línia vermella: pes objectiu.")
+        st.plotly_chart(fig, width="stretch", theme=None)
+        st.caption("Barra: pes actual · zona puntejada: banda de l'IPS · traç blanc: pes objectiu.")
         room = pf.band_room(h, cfg, "RV")
-        cc = st.columns(2)
+        tips = []
         if "fall_to_lower_band" in room:
-            cc[0].info(
-                f"La renda variable baixaria de la banda si la borsa cau un **{pct(room['fall_to_lower_band'])}** més."
+            tips.append(
+                "La renda variable sortiria de la banda si la borsa cau un "
+                f"<b>{pct(room['fall_to_lower_band'])}</b> més."
             )
         tgt = room["to_target_eur"]
-        cc[1].info(
-            f"Per tornar a l'objectiu de RV: {'comprar' if tgt > 0 else 'vendre'} **{eur(abs(tgt))}** "
-            "(només si la regla de bandes ho demana)."
+        tips.append(
+            f"Per tornar a l'objectiu de RV caldria {'comprar' if tgt > 0 else 'vendre'} "
+            f"<b>{eur(abs(tgt))}</b>, però només si la regla de bandes ho demana."
         )
+        ui.callouts(tips)
     with right:
         st.subheader("Regles de l'IPS")
-        for r in rules:
-            icon = "✅" if r.ok else "⚠️"
-            st.markdown(f"{icon} {r.label}: **{pct(r.value)}**")
+        ui.rule_rows((r.ok, r.label, "", pct(r.value)) for r in rules)
         expo = pf.exposure_values(h, cfg)
         st.caption(
             " · ".join(f"{k.capitalize()}: {pct(v)}" for k, v in expo.items())
@@ -368,34 +454,57 @@ def page_today() -> None:
     st.subheader("Composició")
     comp = h.copy()
     comp["block_label"] = comp["block"].map(lambda b: cfg.blocks[b].label)
-    a, b = st.columns([2, 3])
+    a, b = st.columns([1, 1], gap="large")
     with a:
-        fig = px.sunburst(
+        fig = px.treemap(
             comp.reset_index(),
             path=["block_label", "label"],
             values="invested",
             color="block",
             color_discrete_map=BLOCK_COLORS,
         )
-        fig.update_traces(hovertemplate="%{label}: %{value:,.0f} €<extra></extra>")
-        st.plotly_chart(fig_style(fig, 420), width="stretch")
+        fig.update_traces(
+            texttemplate="<b>%{label}</b><br>%{value:,.0f} €<br>%{percentRoot:.1%}",
+            hovertemplate="<b>%{label}</b><br>%{value:,.0f} € · %{percentRoot:.1%}<extra></extra>",
+            marker={"cornerradius": 6, "line": {"width": 2, "color": ui.PAGE}},
+            tiling={"pad": 3},
+            pathbar={"visible": False},
+            root={"color": "rgba(0,0,0,0)"},
+            textfont={"color": "#ffffff", "size": 12},
+        )
+        fig = fig_style(fig, 440)
+        fig.update_layout(margin={"l": 0, "r": 0, "t": 8, "b": 0})
+        st.plotly_chart(fig, width="stretch", theme=None)
     with b:
         tab = m2m.join(h[["block", "weight"]], how="left")
         ter = {pid: p.ter for pid, p in cfg.positions.items()}
         rows = []
         for pid, r in tab.sort_values("estimate", ascending=False).iterrows():
+            t_ = ter.get(str(pid))
             rows.append(
                 {
                     "Posició": r["label"],
                     "Bloc": cfg.blocks[str(r["block"])].label if pd.notna(r["block"]) else "",
-                    "Revisió": eur(float(r["snapshot"])),
-                    "Avui (est.)": eur(float(r["estimate"])),
+                    "Avui (est.)": float(r["estimate"]),
                     "Canvi": pct(float(r["change"]), 1, True) if r["priced"] else "—",
-                    "Pes": pct(float(r["weight"])) if pd.notna(r["weight"]) else "—",
-                    "Cost": pct(ter.get(str(pid)) or float("nan"), 2) if ter.get(str(pid)) else "—",
+                    "Pes": float(r["weight"]) * 100 if pd.notna(r["weight"]) else float("nan"),
+                    "Cost": t_ * 100 if t_ else float("nan"),
                 }
             )
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", height=420)
+        top = max([float(np.nan_to_num(r["Pes"])) for r in rows] + [30.0])
+        st.dataframe(
+            pd.DataFrame(rows),
+            hide_index=True,
+            width="stretch",
+            height=440,
+            column_config={
+                "Avui (est.)": st.column_config.NumberColumn(format="%,.0f €"),
+                "Pes": st.column_config.ProgressColumn(
+                    format="%.1f %%", min_value=0, max_value=top
+                ),
+                "Cost": st.column_config.NumberColumn(format="%.2f %%"),
+            },
+        )
     known = [
         (float(h.loc[k, "invested"]), cfg.positions[k].ter)
         for k in h.index
@@ -403,9 +512,7 @@ def page_today() -> None:
     ]
     if known:
         w_ter = sum(a_ * t for a_, t in known) / sum(a_ for a_, _ in known)
-        st.caption(
-            f"Cost corrent ponderat dels fons amb cost conegut: **{pct(w_ter, 2)}** (límit de l'IPS: 0,50 %)."
-        )
+        st.caption(f"Cost corrent ponderat dels fons amb cost conegut: **{pct(w_ter, 2)}**.")
 
     st.subheader("Historial de revisions")
     hist = pd.DataFrame(
@@ -418,18 +525,45 @@ def page_today() -> None:
             for s in snaps
         ]
     )
-    fig = go.Figure(go.Scatter(x=hist["data"], y=hist["total"], mode="lines+markers", name="Total"))
+    lo_ = float(min(hist["total"].min(), total))
+    hi_ = float(max(hist["total"].max(), total))
+    pad = max((hi_ - lo_) * 0.25, hi_ * 0.005)
+    fig = go.Figure(
+        go.Scatter(
+            x=hist["data"],
+            y=hist["total"],
+            mode="lines+markers",
+            name="Revisions",
+            line={"color": ui.BLUE, "width": 2.5},
+            marker={"size": 8, "color": ui.BLUE, "line": {"width": 2, "color": ui.PAGE}},
+            fill="tozeroy",
+            fillcolor=ui.rgba(ui.BLUE, 0.12),
+            hovertemplate="%{x|%d/%m/%Y}: %{y:,.0f} €<extra></extra>",
+        )
+    )
     fig.add_trace(
         go.Scatter(
             x=[m2m["price_date"].max()],
             y=[total],
-            mode="markers",
+            mode="markers+text",
             name="Estimació d'avui",
-            marker={"size": 11, "symbol": "star"},
+            marker={
+                "size": 13,
+                "symbol": "star",
+                "color": ui.AQUA,
+                "line": {"width": 2, "color": ui.PAGE},
+            },
+            text=[eur(total)],
+            textposition="top center",
+            textfont={"color": ui.INK, "size": 12},
+            hovertemplate="Avui (est.): %{y:,.0f} €<extra></extra>",
         )
     )
-    fig.update_yaxes(title="€")
-    st.plotly_chart(fig_style(fig, 300), width="stretch")
+    fig.update_yaxes(range=[lo_ - pad, hi_ + pad], tickformat=",.0f", ticksuffix=" €")
+    fig.update_xaxes(tickformat="%d/%m")
+    fig = fig_style(fig, 300)
+    fig.update_layout(hovermode="closest")
+    st.plotly_chart(fig, width="stretch", theme=None)
 
 
 # ============================================================================= RISC
@@ -448,7 +582,11 @@ def frontier(mix_json: str, start: str, _nonce: int) -> pd.Series:
 
 
 def page_risk() -> None:
-    st.header("Risc")
+    ui.page_header(
+        "Risc",
+        "Què passaria en una crisi: proves d'estrès, crisis històriques i la frontera entre renda variable i caiguda màxima.",
+        "Protecció",
+    )
     st.caption(
         "Totes les proves són estimacions. Les dades històriques són mensuals: les caigudes de dins del mes són més grans "
         "(el març del 2020 la borsa mundial va caure un 34 % en dades diàries i un 19 % en tancaments de mes)."
@@ -456,24 +594,25 @@ def page_risk() -> None:
     st.subheader("Proves d'estrès amb supòsits fixos (cartera.py)")
     s = stress.copy() * 100
     fig = go.Figure()
+    fig.add_trace(go.Bar(x=s.index, y=s["refuge"], name="Or fent de refugi", marker_color=ui.BLUE))
     fig.add_trace(
-        go.Bar(x=s.index, y=s["refuge"], name="Or fent de refugi", marker_color="#3b6fb6")
-    )
-    fig.add_trace(
-        go.Bar(x=s.index, y=s["forced"], name="Or amb vendes forçades", marker_color="#c0504d")
+        go.Bar(x=s.index, y=s["forced"], name="Or amb vendes forçades", marker_color=ui.ORANGE)
     )
     fig.add_hline(
-        y=cfg.loss_limit * 100, line_dash="dash", line_color="red", annotation_text="límit −15 %"
+        y=cfg.loss_limit * 100,
+        line_dash="dash",
+        line_color=ui.BAD,
+        annotation_text=f"límit {pct(cfg.loss_limit, 0)}",
     )
     fig.add_hline(
         y=cfg.design_loss * 100,
         line_dash="dot",
-        line_color="orange",
-        annotation_text="disseny −14 %",
+        line_color=ui.WARN,
+        annotation_text=f"disseny {pct(cfg.design_loss, 0)}",
     )
     fig.update_layout(barmode="group")
     fig.update_yaxes(title="% de la cartera invertida")
-    st.plotly_chart(fig_style(fig, 360), width="stretch")
+    st.plotly_chart(fig_style(fig, 360), width="stretch", theme=None)
 
     st.subheader("La cartera d'avui a cada crisi des del 2001")
     eq_today, epi_today = pf.historical_stress(h, cfg, market.returns)
@@ -490,15 +629,15 @@ def page_risk() -> None:
     with c1:
         fig = go.Figure()
         for name, eq, col in (
-            ("Cartera d'avui", eq_today, "#3b6fb6"),
-            ("Política IPS", eq_ips, "#8064a2"),
+            ("Cartera d'avui", eq_today, ui.BLUE),
+            ("Política IPS", eq_ips, ui.VIOLET),
         ):
             fig.add_trace(
                 go.Scatter(x=eq.index, y=mt.drawdown(eq) * 100, name=name, line={"color": col})
             )
-        fig.add_hline(y=cfg.loss_limit * 100, line_dash="dash", line_color="red")
+        fig.add_hline(y=cfg.loss_limit * 100, line_dash="dash", line_color=ui.BAD)
         fig.update_yaxes(title="caiguda des del màxim (%)")
-        st.plotly_chart(fig_style(fig, 380), width="stretch")
+        st.plotly_chart(fig_style(fig, 380), width="stretch", theme=None)
     with c2:
         tab = pd.DataFrame(
             {
@@ -528,21 +667,29 @@ def page_risk() -> None:
         )
     )
     fig.add_hline(
-        y=cfg.loss_limit * 100, line_dash="dash", line_color="red", annotation_text="−15 %"
+        y=cfg.loss_limit * 100,
+        line_dash="dash",
+        line_color=ui.BAD,
+        annotation_text=f"límit {pct(cfg.loss_limit, 0)}",
+        annotation_position="bottom left",
     )
     fig.add_hline(
-        y=cfg.design_loss * 100, line_dash="dot", line_color="orange", annotation_text="−14 %"
+        y=cfg.design_loss * 100,
+        line_dash="dot",
+        line_color=ui.WARN,
+        annotation_text=f"disseny {pct(cfg.design_loss, 0)}",
+        annotation_position="top left",
     )
     fig.add_vline(x=rv_now * 100, line_dash="dot", annotation_text=f"avui {pct(rv_now)}")
     fig.update_xaxes(
         title="% de renda variable (or al 10 %, la resta renda fixa, composició d'avui)"
     )
     fig.update_yaxes(title="caiguda màxima (%)")
-    st.plotly_chart(fig_style(fig, 360), width="stretch")
+    st.plotly_chart(fig_style(fig, 360), width="stretch", theme=None)
     ok = fr[fr >= cfg.loss_limit]
     if len(ok):
         st.info(
-            f"Amb la composició d'avui, el màxim de renda variable que hauria respectat el −15 % és un **{ok.index.max() * 100:.0f} %**."
+            f"Amb la composició d'avui, el màxim de renda variable que hauria respectat el {pct(cfg.loss_limit, 0)} és un **{ok.index.max() * 100:.0f} %**."
         )
 
 
@@ -591,7 +738,11 @@ def load_strategies() -> dict[str, dict[str, Any]]:
 
 
 def page_lab() -> None:
-    st.header("Laboratori d'estratègies")
+    ui.page_header(
+        "Laboratori d'estratègies",
+        "Compara polítiques amb dades reals des del 2001: pesos, rebalanceig i filtres de tendència.",
+        "Simulació",
+    )
     st.caption(
         "Prova estratègies actuals o futures amb la història del 2001 ençà. Res d'aquí és una recomanació: "
         "serveix per entendre el risc i el retorn de cada opció abans de decidir. Les simulacions són mensuals i sense impostos."
@@ -633,7 +784,9 @@ def page_lab() -> None:
             "Mesos de la mitjana", 3, 24, 10, disabled=not ctl["trend"]
         )
         ctl["start"] = c2[2].selectbox("Des de", ["2001", "2008", "2012", "2018", "2020"], index=0)
-        compare = c2[3].multiselect("Estratègies desades a comparar", list(saved))
+        compare = c2[3].multiselect(
+            "Estratègies desades a comparar", list(saved), placeholder="Cap"
+        )
         if ctl["rf_bonds"] + ctl["rf_infl"] + ctl["rf_long"] > 100:
             st.warning("La renda fixa suma més del 100 %: el monetari queda a zero i es reescala.")
         sc = st.columns([3, 1])
@@ -683,7 +836,7 @@ def page_lab() -> None:
             "Pitjor any": pct(s["worst_year"]),
             "Pitjors 12 mesos": pct(s["worst_12m"]),
             "Anys negatius": f"{int(s['neg_years'])} de {int(s['n_years'])}",
-            "Dins del −15 %": "✅" if s["max_dd"] >= cfg.loss_limit else "⚠️",
+            f"Dins del {pct(cfg.loss_limit, 0)}": "✅" if s["max_dd"] >= cfg.loss_limit else "⚠️",
         }
     st.subheader(f"Resultats ({start:%m/%Y} → {max(e.index[-1] for e in runs.values()):%m/%Y})")
     st.dataframe(pd.DataFrame(rows).T, width="stretch")
@@ -705,23 +858,31 @@ def page_lab() -> None:
         fig = go.Figure()
         for i, (k, e) in enumerate(runs.items()):
             fig.add_trace(
-                go.Scatter(x=e.index, y=e.values * 100, name=k, line={"color": LINE_COLORS[i % 7]})
+                go.Scatter(
+                    x=e.index,
+                    y=e.values * 100,
+                    name=k,
+                    line={"color": LINE_COLORS[i % len(LINE_COLORS)]},
+                )
             )
         fig.update_yaxes(type="log", title="valor (100 = inici)")
         fig.update_layout(title="Evolució")
-        st.plotly_chart(fig_style(fig, 400), width="stretch")
+        st.plotly_chart(fig_style(fig, 400), width="stretch", theme=None)
     with c2:
         fig = go.Figure()
         for i, (k, e) in enumerate(runs.items()):
             fig.add_trace(
                 go.Scatter(
-                    x=e.index, y=mt.drawdown(e) * 100, name=k, line={"color": LINE_COLORS[i % 7]}
+                    x=e.index,
+                    y=mt.drawdown(e) * 100,
+                    name=k,
+                    line={"color": LINE_COLORS[i % len(LINE_COLORS)]},
                 )
             )
-        fig.add_hline(y=cfg.loss_limit * 100, line_dash="dash", line_color="red")
+        fig.add_hline(y=cfg.loss_limit * 100, line_dash="dash", line_color=ui.BAD)
         fig.update_yaxes(title="caiguda (%)")
         fig.update_layout(title="Caigudes des del màxim")
-        st.plotly_chart(fig_style(fig, 400), width="stretch")
+        st.plotly_chart(fig_style(fig, 400), width="stretch", theme=None)
 
     c3, c4 = st.columns(2)
     with c3:
@@ -729,18 +890,22 @@ def page_lab() -> None:
         df = pd.DataFrame(epi).astype(float) * 100
         fig = go.Figure()
         for i, k in enumerate(df.columns):
-            fig.add_trace(go.Bar(x=df.index, y=df[k], name=k, marker_color=LINE_COLORS[i % 7]))
+            fig.add_trace(
+                go.Bar(x=df.index, y=df[k], name=k, marker_color=LINE_COLORS[i % len(LINE_COLORS)])
+            )
         fig.update_layout(barmode="group", title="Caiguda a cada crisi")
         fig.update_yaxes(title="%")
-        st.plotly_chart(fig_style(fig, 380), width="stretch")
+        st.plotly_chart(fig_style(fig, 380), width="stretch", theme=None)
     with c4:
         yr = pd.DataFrame({k: mt.calendar_year_returns(e) for k, e in runs.items()}) * 100
         fig = go.Figure()
         for i, k in enumerate(yr.columns):
-            fig.add_trace(go.Bar(x=yr.index, y=yr[k], name=k, marker_color=LINE_COLORS[i % 7]))
+            fig.add_trace(
+                go.Bar(x=yr.index, y=yr[k], name=k, marker_color=LINE_COLORS[i % len(LINE_COLORS)])
+            )
         fig.update_layout(barmode="group", title="Rendiment per any")
         fig.update_yaxes(title="%")
-        st.plotly_chart(fig_style(fig, 380), width="stretch")
+        st.plotly_chart(fig_style(fig, 380), width="stretch", theme=None)
 
     with st.expander("Composició de la teva estratègia"):
         st.dataframe(
@@ -766,11 +931,11 @@ def threshold_chart(
     s: pd.Series, thr: float, title: str, above_is_bad: bool, ytitle: str, since: str = "2000"
 ) -> go.Figure:
     s = s.loc[since:]
-    fig = go.Figure(go.Scatter(x=s.index, y=s.values, name=title, line={"color": "#3b6fb6"}))
+    fig = go.Figure(go.Scatter(x=s.index, y=s.values, name=title, line={"color": ui.BLUE}))
     fig.add_hline(
         y=thr,
         line_dash="dash",
-        line_color="red" if above_is_bad else "green",
+        line_color=ui.BAD if above_is_bad else ui.GOOD,
         annotation_text=f"llindar {thr:g}",
     )
     fig.update_layout(title=title, showlegend=False)
@@ -783,7 +948,11 @@ def status(ok: bool, on: str, off: str) -> str:
 
 
 def page_signals() -> None:
-    st.header("Senyals i context")
+    ui.page_header(
+        "Senyals i context",
+        "El protocol de recessió de l'IPS, els senyals de millora i el context de l'or i els tipus.",
+        "Mercat",
+    )
     st.caption(
         "Cap d'aquests senyals ordena compres ni vendes. Al costat de cadascun hi ha què en diu la validació amb dades."
     )
@@ -926,7 +1095,7 @@ def page_signals() -> None:
             delta_color="off",
             delta_arrow="off",
         )
-        fig = go.Figure(go.Scatter(x=g.index, y=g.values, name="Or EUR", line={"color": "#d4a017"}))
+        fig = go.Figure(go.Scatter(x=g.index, y=g.values, name="Or EUR", line={"color": ui.YELLOW}))
         fig.update_layout(title="Or en EUR per unça")
         a, b = st.columns(2)
         a.plotly_chart(fig_style(fig, 300), width="stretch")
@@ -936,7 +1105,7 @@ def page_signals() -> None:
                 y=dd.values * 100,
                 name="caiguda",
                 fill="tozeroy",
-                line={"color": "#d4a017"},
+                line={"color": ui.YELLOW},
             )
         )
         fig.update_layout(title="Caiguda des del màxim (%)")
@@ -954,6 +1123,7 @@ def page_signals() -> None:
                 ecb.resample("W").last(), 0.0, "Tipus de dipòsit del BCE (%)", False, "%"
             ),
             width="stretch",
+            theme=None,
         )
     if fred_date is not None:
         st.caption(
@@ -973,7 +1143,11 @@ def ref_series() -> dict[str, pd.Series]:
 
 
 def page_evolution() -> None:
-    st.header("Evolució")
+    ui.page_header(
+        "Evolució",
+        "Com ha anat la cartera entre revisions, contra la referència, i què ha sumat i què ha restat.",
+        "Rendiment",
+    )
     st.caption(
         "Rendiment entre revisions, net d'aportacions, comparat amb la cartera de referència de l'IPS "
         "(índexs als pesos objectiu). L'IPS avalua la política en períodes de 5 anys: uns pocs mesos són soroll."
@@ -1011,31 +1185,56 @@ def page_evolution() -> None:
     cum = (1 + allp["ret"]).cumprod() - 1
     cum_ref = (1 + allp["ref"]).cumprod() - 1
     dates = [allp["start"].iloc[0], *allp["end"].tolist()]
-    c = st.columns(3)
-    c[0].metric(f"Cartera des del {dates[0]:%d/%m/%Y}", pct(float(cum.iloc[-1]), 2, True))
-    c[1].metric("Referència de l'IPS", pct(float(cum_ref.iloc[-1]), 2, True))
-    c[2].metric(
-        "Diferència",
-        pct(float(cum.iloc[-1] - cum_ref.iloc[-1]), 2, True),
-        delta_arrow="off",
-        delta_color="off",
-        delta=f"{len(allp)} períodes" + (" (l'últim és estimat)" if live else ""),
+    c_p, c_r = float(cum.iloc[-1]), float(cum_ref.iloc[-1])
+    diff = c_p - c_r
+    ui.kpis(
+        [
+            ui.Kpi(
+                "Cartera",
+                pct(c_p, 2, True),
+                ui.esc(f"des del {dates[0]:%d/%m/%Y}"),
+                ui.POS if c_p >= 0 else ui.NEG,
+            ),
+            ui.Kpi("Referència de l'IPS", pct(c_r, 2, True), "índexs als pesos objectiu", ui.INK_2),
+            ui.Kpi(
+                "Diferència",
+                pct(diff, 2, True),
+                ui.pill(
+                    "per davant" if diff >= 0 else "per darrere", "good" if diff >= 0 else "bad"
+                )
+                + ui.esc(f" {len(allp)} períodes" + (", l'últim estimat" if live else "")),
+                ui.GOOD if diff >= 0 else ui.WARN,
+            ),
+        ]
     )
     fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(x=dates, y=[0, *(cum * 100).tolist()], mode="lines+markers", name="Cartera")
-    )
     fig.add_trace(
         go.Scatter(
             x=dates,
             y=[0, *(cum_ref * 100).tolist()],
             mode="lines+markers",
             name="Referència IPS",
-            line={"dash": "dash"},
+            line={"dash": "dash", "color": ui.INK_2, "width": 2},
+            marker={"size": 7, "color": ui.INK_2},
+            hovertemplate="Referència: %{y:+.2f} %<extra></extra>",
         )
     )
-    fig.update_yaxes(title="rendiment acumulat (%)")
-    st.plotly_chart(fig_style(fig, 340), width="stretch")
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
+            y=[0, *(cum * 100).tolist()],
+            mode="lines+markers",
+            name="Cartera",
+            line={"color": ui.BLUE, "width": 2.5},
+            marker={"size": 9, "color": ui.BLUE, "line": {"width": 2, "color": ui.PAGE}},
+            fill="tozeroy",
+            fillcolor=ui.rgba(ui.BLUE, 0.10),
+            hovertemplate="Cartera: %{y:+.2f} %<extra></extra>",
+        )
+    )
+    fig.update_yaxes(title="rendiment acumulat", ticksuffix=" %", zeroline=True)
+    fig.update_xaxes(tickformat="%d/%m")
+    st.plotly_chart(fig_style(fig, 340), width="stretch", theme=None)
 
     tab = pd.DataFrame(
         {
@@ -1055,7 +1254,11 @@ def page_evolution() -> None:
             ],
         }
     )
-    st.dataframe(tab, hide_index=True, width="stretch")
+    st.dataframe(
+        signed(tab, ["Resultat", "Cartera", "Referència", "Diferència"]),
+        hide_index=True,
+        width="stretch",
+    )
     st.caption(
         "Referència: "
         + " · ".join(f"{leg.weight * 100:.0f} % {leg.label}" for leg in cfg.reference)
@@ -1076,12 +1279,17 @@ def page_evolution() -> None:
             y=[labels.get(k, k) for k in contrib.index],
             x=contrib.values,
             orientation="h",
-            marker_color=["#c0504d" if v < 0 else "#5a9e6f" for v in contrib.values],
+            marker_color=[ui.NEG if v < 0 else ui.POS for v in contrib.values],
+            text=[("+" if v >= 0 else "") + eur(float(v)) for v in contrib.values],
+            textposition="outside",
+            textfont={"color": ui.INK_2, "size": 11},
+            cliponaxis=False,
             hovertemplate="%{y}: %{x:,.0f} €<extra></extra>",
         )
     )
-    fig.update_xaxes(title="€")
-    st.plotly_chart(fig_style(fig, 60 + 28 * max(len(contrib), 1)), width="stretch")
+    fig.update_xaxes(title=None, ticksuffix=" €", zeroline=True, zerolinecolor=ui.AXIS)
+    fig.update_yaxes(showgrid=False)
+    st.plotly_chart(fig_style(fig, 60 + 28 * max(len(contrib), 1)), width="stretch", theme=None)
     big = contrib[contrib.abs() > 0.2 * max(contrib.abs().max(), 1)]
     if snaps[i + 1].flows or (len(big) >= 2 and (big > 0).any() and (big < 0).any()):
         st.caption(
@@ -1110,7 +1318,9 @@ def fund_stats(m: pd.Series) -> dict[str, float]:
 
 
 def page_funds() -> None:
-    st.header("Fons")
+    ui.page_header(
+        "Fons", "Cada fons al detall: història, costos i alternatives possibles.", "Posicions"
+    )
     st.caption(
         "Cost, comportament de cada fons contra el seu índex de referència i alternatives trobades. "
         "Les alternatives no estan verificades una per una (sobretot si es poden traspassar)."
@@ -1188,7 +1398,7 @@ def page_funds() -> None:
                     )
                 )
     fig.update_yaxes(title="valor (100 = inici)")
-    st.plotly_chart(fig_style(fig, 380), width="stretch")
+    st.plotly_chart(fig_style(fig, 380), width="stretch", theme=None)
     alts = cfg.alternatives.get(pick, [])
     if alts:
         amount = float(h.loc[pick, "invested"]) if pick in h.index else 0.0
@@ -1219,7 +1429,11 @@ def page_funds() -> None:
 
 # ============================================================================= PREVISIONS I DIARI
 def page_journal() -> None:
-    st.header("Previsions i diari de decisions")
+    ui.page_header(
+        "Previsions i diari de decisions",
+        "Previsions amb probabilitat per mesurar l'encert, i el registre de cada decisió important.",
+        "Disciplina",
+    )
     j = jn.load_journal(JOURNAL_PATH)
     today_d = pd.Timestamp.today().date()
     score, n = jn.brier(j.forecasts)
@@ -1330,7 +1544,7 @@ def page_journal() -> None:
         )
         fig.update_xaxes(title="probabilitat donada (%)", range=[0, 100])
         fig.update_yaxes(title="s'han complert (%)", range=[0, 100])
-        st.plotly_chart(fig_style(fig, 320), width="stretch")
+        st.plotly_chart(fig_style(fig, 320), width="stretch", theme=None)
 
     st.subheader("Diari de decisions")
     st.caption(
@@ -1439,7 +1653,11 @@ def view_cell(v: pd.Series) -> str:
 
 
 def page_experts() -> None:
-    st.header("Opinions d'experts")
+    ui.page_header(
+        "Opinions d'experts",
+        "Què diuen els experts que segueixes, si encerten més que l'atzar i què li passaria a la cartera si tinguessin raó.",
+        "Experts",
+    )
     st.info(
         "Cap opinió no mou diners per si sola: mana l'IPS. Un expert no té pes fins que té unes 20 "
         "afirmacions resoltes i encerta més que el que encertaria qualsevol per defecte (la *taxa base*). "
@@ -1591,7 +1809,7 @@ def page_experts() -> None:
                         x=d["change"],
                         y=d["label"],
                         orientation="h",
-                        marker_color=["#c0504d" if x < 0 else "#5a9e6f" for x in d["change"]],
+                        marker_color=[ui.NEG if x < 0 else ui.POS for x in d["change"]],
                         text=[
                             f"{eur(x)} ({pct(s, 0, True)})"
                             for x, s in zip(d["change"], d["shock"], strict=True)
@@ -1601,7 +1819,9 @@ def page_experts() -> None:
                 )
                 fig.update_layout(title="Canvi per fons (€)", hovermode="closest")
                 fig.update_yaxes(autorange="reversed")
-                st.plotly_chart(fig_style(fig, max(260, 28 * len(d) + 80)), width="stretch")
+                st.plotly_chart(
+                    fig_style(fig, max(260, 28 * len(d) + 80)), width="stretch", theme=None
+                )
             with right:
                 aft = eim.after_shock(imp, cfg)
                 st.dataframe(
@@ -1672,9 +1892,14 @@ def page_experts() -> None:
     if len(ev):
         f1, f2 = st.columns(2)
         who_f = f1.multiselect(
-            "Expert", sorted(ev["expert"].unique()), format_func=lambda e: names.get(e, e)
+            "Expert",
+            sorted(ev["expert"].unique()),
+            format_func=lambda e: names.get(e, e),
+            placeholder="Tots",
         )
-        st_f = f2.multiselect("Estat", list(STATUS), format_func=lambda s: STATUS[s])
+        st_f = f2.multiselect(
+            "Estat", list(STATUS), format_func=lambda s: STATUS[s], placeholder="Tots"
+        )
         show = ev
         if who_f:
             show = show[show["expert"].isin(who_f)]
